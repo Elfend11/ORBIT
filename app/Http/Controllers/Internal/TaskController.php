@@ -71,6 +71,9 @@ class TaskController extends Controller
             if (($validated['status'] ?? null) === 'Selesai') {
                 $payload['verified_at'] = now();
                 $payload['verified_by'] = $request->user()->id;
+            } elseif (array_key_exists('status', $validated)) {
+                $payload['verified_at'] = null;
+                $payload['verified_by'] = null;
             }
 
             $task->update($payload);

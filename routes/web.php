@@ -2,14 +2,19 @@
 
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Internal\ActivityController;
+use App\Http\Controllers\Internal\AuditLogController;
 use App\Http\Controllers\Internal\DashboardController;
 use App\Http\Controllers\Internal\DivisionController;
+use App\Http\Controllers\Internal\EvaluationController;
+use App\Http\Controllers\Internal\FinanceController;
+use App\Http\Controllers\Internal\LpjDocumentController;
+use App\Http\Controllers\Internal\ReportController;
 use App\Http\Controllers\Internal\MemberController;
 use App\Http\Controllers\Internal\PositionController;
+use App\Http\Controllers\Internal\PublicContentController;
 use App\Http\Controllers\Internal\TaskController;
 use App\Http\Controllers\Internal\WorkProgramController;
 use App\Http\Controllers\Public\PublicWebsiteController;
-use App\Models\AuditLog;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -46,11 +51,8 @@ Route::prefix('internal')
             return response()->json(['access' => 'write-granted'], 201);
         })->middleware('role:sekretaris')->name('internal.operational.write');
 
-        Route::get('/audit-logs', function () {
-            return response()->json([
-                'data' => AuditLog::latest('created_at')->limit(50)->get(),
-            ]);
-        })->name('internal.audit-logs.index');
+        Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('internal.audit-logs.index');
+        Route::get('/audit-logs/{auditLog}', [AuditLogController::class, 'show'])->name('internal.audit-logs.show');
 
         // Read-only endpoints (Ketua & Sekretaris)
         Route::get('/divisions', [DivisionController::class, 'index']);
@@ -61,6 +63,23 @@ Route::prefix('internal')
         Route::get('/work-programs/{workProgram}', [WorkProgramController::class, 'show']);
         Route::get('/activities', [ActivityController::class, 'index']);
         Route::get('/activities/{activity}', [ActivityController::class, 'show']);
+        Route::get('/lpj-documents', [LpjDocumentController::class, 'index']);
+        Route::get('/lpj-documents/{lpjDocument}', [LpjDocumentController::class, 'show']);
+        Route::get('/lpj-documents/{lpjDocument}/download', [LpjDocumentController::class, 'download']);
+
+        Route::get('/finance/categories', [FinanceController::class, 'categories']);
+        Route::get('/finance/transactions', [FinanceController::class, 'transactions']);
+        Route::get('/finance/transactions/{financialTransaction}', [FinanceController::class, 'showTransaction']);
+        Route::get('/finance/attachments/{financialAttachment}/download', [FinanceController::class, 'downloadAttachment']);
+        Route::get('/finance/summary', [FinanceController::class, 'summary']);
+
+        Route::get('/evaluations', [EvaluationController::class, 'index']);
+        Route::get('/evaluations/{evaluation}', [EvaluationController::class, 'show']);
+        Route::get('/public-contents', [PublicContentController::class, 'index']);
+        Route::get('/public-contents/{publicContent}', [PublicContentController::class, 'show']);
+        Route::get('/reports', [ReportController::class, 'index']);
+        Route::get('/reports/{report}', [ReportController::class, 'show']);
+        Route::get('/reports/{report}/download', [ReportController::class, 'download']);
 
         // Write endpoints (Sekretaris only)
         Route::middleware('role:sekretaris')->group(function () {
@@ -88,5 +107,33 @@ Route::prefix('internal')
             Route::post('/activities', [ActivityController::class, 'store']);
             Route::put('/activities/{activity}', [ActivityController::class, 'update']);
             Route::delete('/activities/{activity}', [ActivityController::class, 'destroy']);
+
+            Route::post('/lpj-documents', [LpjDocumentController::class, 'store']);
+            Route::post('/lpj-documents/{lpjDocument}/extract', [LpjDocumentController::class, 'extract']);
+            Route::put('/lpj-documents/{lpjDocument}/extraction', [LpjDocumentController::class, 'updateExtraction']);
+            Route::post('/lpj-documents/{lpjDocument}/verify', [LpjDocumentController::class, 'verify']);
+
+            Route::post('/finance/categories', [FinanceController::class, 'storeCategory']);
+            Route::put('/finance/categories/{financialCategory}', [FinanceController::class, 'updateCategory']);
+            Route::delete('/finance/categories/{financialCategory}', [FinanceController::class, 'destroyCategory']);
+
+            Route::post('/finance/transactions', [FinanceController::class, 'storeTransaction']);
+            Route::put('/finance/transactions/{financialTransaction}', [FinanceController::class, 'updateTransaction']);
+            Route::delete('/finance/transactions/{financialTransaction}', [FinanceController::class, 'destroyTransaction']);
+
+            Route::post('/finance/transactions/{financialTransaction}/attachments', [FinanceController::class, 'storeAttachment']);
+            Route::delete('/finance/attachments/{financialAttachment}', [FinanceController::class, 'destroyAttachment']);
+
+            Route::post('/evaluations', [EvaluationController::class, 'store']);
+            Route::put('/evaluations/{evaluation}', [EvaluationController::class, 'update']);
+            Route::delete('/evaluations/{evaluation}', [EvaluationController::class, 'destroy']);
+
+            Route::post('/public-contents', [PublicContentController::class, 'store']);
+            Route::put('/public-contents/{publicContent}', [PublicContentController::class, 'update']);
+            Route::delete('/public-contents/{publicContent}', [PublicContentController::class, 'destroy']);
+
+            Route::post('/reports/generate', [ReportController::class, 'generate']);
+            Route::put('/reports/{report}', [ReportController::class, 'update']);
+            Route::delete('/reports/{report}', [ReportController::class, 'destroy']);
         });
     });

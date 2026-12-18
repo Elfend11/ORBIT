@@ -113,13 +113,18 @@ class ActivityController extends Controller
 
     public function destroy(Request $request, Activity $activity): JsonResponse
     {
-        if ($activity->lpjDocuments()->exists() || $activity->financialTransactions()->exists()) {
-            return response()->json(['message' => 'Kegiatan tidak dapat dihapus karena memiliki dokumen LPJ atau transaksi keuangan.'], 422);
+        if ($activity->lpjDocuments()->exists() || $activity->financialTransactions()->exists()
+            || $activity->evaluations()->exists()) {
+            return response()->json([
+                'message' => 'Kegiatan tidak dapat dihapus karena memiliki dokumen LPJ, transaksi keuangan, atau evaluasi.',
+            ], 422);
         }
 
-        $old = $activity->toArray();
-        $activity->delete();
-        $this->auditLogService->record($request->user(), 'delete', 'activities', $old['id'], $old, null);
+        DB::transaction(function () use ($request, $activity) {
+            $old = $activity->toArray();
+            $activity->delete();
+            $this->auditLogService->record($request->user(), 'delete', 'activities', $old['id'], $old, null);
+        });
 
         return response()->json(['message' => 'Kegiatan dihapus.']);
     }

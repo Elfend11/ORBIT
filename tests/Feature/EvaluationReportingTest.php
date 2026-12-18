@@ -1,0 +1,355 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Activity;
+use App\Models\Admin;
+use App\Models\Evaluation;
+use App\Models\FinancialCategory;
+use App\Models\FinancialTransaction;
+use App\Models\Report;
+use App\Models\Role;
+use App\Models\Task;
+use App\Models\WorkProgram;
+use Database\Seeders\RoleSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
+use Tests\TestCase;
+
+class EvaluationReportingTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private Admin $ketua;
+    private Admin $sekretaris;
+    private WorkProgram $workProgram;
+    private Activity $activity;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(RoleSeeder::class);
+
+        $this->ketua = Admin::create([
+            'role_id' => Role::where('name', 'ketua')->firstOrFail()->id,
+            'name' => 'Ketua',
+            'email' => 'ketua.m10@orbit.local',
+            'password' => Hash::make('password123'),
+            'is_active' => true,
+        ]);
+
+        $this->sekretaris = Admin::create([
+            'role_id' => Role::where('name', 'sekretaris')->firstOrFail()->id,
+            'name' => 'Sekretaris',
+            'email' => 'sekretaris.m10@orbit.local',
+            'password' => Hash::make('password123'),
+            'is_active' => true,
+        ]);
+
+        $this->workProgram = WorkProgram::create([
+            'title' => 'Program Kerja Tahunan',
+            'period_year' => 2026,
+            'status' => 'ongoing',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $this->activity = Activity::create([
+            'work_program_id' => $this->workProgram->id,
+            'title' => 'Rapat Kerja Tahunan',
+            'status' => 'completed',
+            'is_public' => false,
+        ]);
+    }
+
+    // ---------------- M10-01 EVALUATION ----------------
+
+    public function test_sekretaris_can_create_and_view_evaluations(): void
+    {
+        $this->actingAs($this->sekretaris);
+
+        $create = $this->postJson('/internal/evaluations', [
+            'work_program_id' => $this->workProgram->id,
+            'activity_id' => $this->activity->id,
+            'results' => 'Kegiatan berjalan sesuai rencana.',
+            'obstacles' => 'Waktu persiapan singkat.',
+            'solutions' => 'Koordinasi lebih awal.',
+            'recommendations' => 'Tambah waktu persiapan.',
+        ]);
+
+        $create->assertCreated()
+            ->assertJsonPath('data.results', 'Kegiatan berjalan sesuai rencana.')
+            ->assertJsonPath('data.work_program.id', $this->workProgram->id)
+            ->assertJsonPath('data.activity.id', $this->activity->id)
+            ->assertJsonPath('data.creator.id', $this->sekretaris->id);
+
+        $id = $create->json('data.id');
+
+        $this->getJson('/internal/evaluations')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson("/internal/evaluations/{$id}")->assertOk()->assertJsonPath('data.id', $id);
+
+        $this->assertDatabaseHas('evaluations', [
+            'id' => $id,
+            'created_by' => $this->sekretaris->id,
+        ]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'create',
+            'module' => 'evaluations',
+            'target_id' => $id,
+        ]);
+    }
+
+    public function test_evaluation_validation_requires_results_and_at_least_one_target(): void
+    {
+        $this->actingAs($this->sekretaris);
+
+        $this->postJson('/internal/evaluations', ['results' => ''])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['results']);
+
+        $this->postJson('/internal/evaluations', [
+            'results' => 'Evaluasi tanpa target.',
+        ])->assertStatus(422)->assertJsonValidationErrors(['work_program_id']);
+
+        $this->postJson('/internal/evaluations', [
+            'activity_id' => 99999,
+            'results' => 'Target tidak ada.',
+        ])->assertStatus(422)->assertJsonValidationErrors(['activity_id']);
+
+        $this->assertDatabaseCount('evaluations', 0);
+    }
+
+    public function test_evaluation_filters_and_pagination(): void
+    {
+        $this->actingAs($this->sekretaris);
+
+        $secondProgram = WorkProgram::create(['title' => 'Program Lain', 'period_year' => 2026, 'created_by' => $this->sekretaris->id]);
+        $secondActivity = Activity::create(['title' => 'Kegiatan Lain', 'status' => 'planned', 'created_by' => $this->sekretaris->id]);
+
+        foreach ([
+            ['work_program_id' => $this->workProgram->id, 'results' => 'Evaluasi program satu'],
+            ['activity_id' => $this->activity->id, 'results' => 'Evaluasi kegiatan satu'],
+            ['work_program_id' => $secondProgram->id, 'results' => 'Evaluasi program dua'],
+            ['activity_id' => $secondActivity->id, 'results' => 'Evaluasi kegiatan dua'],
+        ] as $data) {
+            $this->postJson('/internal/evaluations', $data)->assertCreated();
+        }
+
+        $this->getJson('/internal/evaluations')->assertOk()->assertJsonPath('total', 4);
+        $this->getJson("/internal/evaluations?work_program_id={$this->workProgram->id}")->assertOk()->assertJsonPath('total', 1);
+        $this->getJson("/internal/evaluations?activity_id={$this->activity->id}")->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/internal/evaluations?search=program dua')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/internal/evaluations?per_page=2')->assertOk()->assertJsonPath('per_page', 2)->assertJsonCount(2, 'data');
+    }
+
+    public function test_sekretaris_can_update_and_delete_evaluation_with_audit_log(): void
+    {
+        $this->actingAs($this->sekretaris);
+        $evaluation = Evaluation::create([
+            'work_program_id' => $this->workProgram->id,
+            'results' => 'Hasil awal',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $this->putJson("/internal/evaluations/{$evaluation->id}", [
+            'results' => 'Hasil revisi',
+            'recommendations' => 'Rekomendasi baru',
+        ])->assertOk()
+            ->assertJsonPath('data.results', 'Hasil revisi')
+            ->assertJsonPath('data.recommendations', 'Rekomendasi baru');
+
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'update',
+            'module' => 'evaluations',
+            'target_id' => $evaluation->id,
+        ]);
+
+        $this->deleteJson("/internal/evaluations/{$evaluation->id}")->assertOk();
+        $this->assertDatabaseMissing('evaluations', ['id' => $evaluation->id]);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'delete',
+            'module' => 'evaluations',
+            'target_id' => $evaluation->id,
+        ]);
+    }
+
+    public function test_guest_and_ketua_evaluation_access_rules(): void
+    {
+        $evaluation = Evaluation::create([
+            'work_program_id' => $this->workProgram->id,
+            'results' => 'Hasil',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $this->getJson('/internal/evaluations')->assertUnauthorized();
+
+        $this->actingAs($this->ketua);
+        $this->getJson('/internal/evaluations')->assertOk();
+        $this->getJson("/internal/evaluations/{$evaluation->id}")->assertOk();
+        $this->postJson('/internal/evaluations', [])->assertForbidden();
+        $this->putJson("/internal/evaluations/{$evaluation->id}", [])->assertForbidden();
+        $this->deleteJson("/internal/evaluations/{$evaluation->id}")->assertForbidden();
+    }
+
+    // ---------------- M10-02 REPORTING ----------------
+
+    public function test_sekretaris_can_generate_report_from_actual_database_data(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+
+        Task::create([
+            'work_program_id' => $this->workProgram->id,
+            'title' => 'Tugas Selesai',
+            'status' => 'Selesai',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        Evaluation::create([
+            'work_program_id' => $this->workProgram->id,
+            'activity_id' => $this->activity->id,
+            'results' => 'Evaluasi nyata untuk laporan',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $category = FinancialCategory::create(['name' => 'Dana Sponsor', 'type' => 'income']);
+        FinancialTransaction::create([
+            'category_id' => $category->id,
+            'type' => 'income',
+            'amount' => 750000,
+            'transaction_date' => '2026-12-01',
+            'description' => 'Sponsor',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $transactionsBefore = FinancialTransaction::count();
+
+        $response = $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Akhir Tahun 2026',
+            'report_type' => 'organization_summary',
+            'sources' => ['work_programs', 'activities', 'tasks', 'evaluations', 'finance'],
+            'work_program_id' => $this->workProgram->id,
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.title', 'Laporan Akhir Tahun 2026')
+            ->assertJsonPath('data.report_type', 'organization_summary')
+            ->assertJsonPath('data.generator.id', $this->sekretaris->id);
+
+        $report = Report::firstOrFail();
+        Storage::disk('local')->assertExists($report->file_path);
+        $this->assertStringStartsWith('reports/', $report->file_path);
+        $this->assertStringEndsWith('.json', $report->file_path);
+
+        $payload = json_decode(Storage::disk('local')->get($report->file_path), true);
+        $this->assertSame('Laporan Akhir Tahun 2026', $payload['meta']['title']);
+        $this->assertCount(1, $payload['data']['work_programs']);
+        $this->assertSame('Rapat Kerja Tahunan', $payload['data']['activities'][0]['title']);
+        $this->assertSame('Tugas Selesai', $payload['data']['tasks'][0]['title']);
+        $this->assertSame('Evaluasi nyata untuk laporan', $payload['data']['evaluations'][0]['results']);
+        $this->assertSame(750000.0, (float) $payload['data']['finance']['total_income']);
+
+        $this->assertSame($transactionsBefore, FinancialTransaction::count());
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'generate_report',
+            'module' => 'reports',
+            'target_id' => $report->id,
+        ]);
+    }
+
+    public function test_generate_report_handles_empty_data_and_invalid_sources(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+
+        $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Kosong',
+            'report_type' => 'organization_summary',
+            'sources' => ['invalid-source'],
+        ])->assertStatus(422)->assertJsonValidationErrors(['sources.0']);
+
+        $response = $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Kosong',
+            'report_type' => 'organization_summary',
+            'sources' => ['evaluations', 'finance'],
+        ])->assertCreated();
+
+        $report = Report::firstOrFail();
+        $payload = json_decode(Storage::disk('local')->get($report->file_path), true);
+        $this->assertSame([], $payload['data']['evaluations']);
+        $this->assertSame(0.0, (float) $payload['data']['finance']['total_income']);
+        $this->assertSame(0.0, (float) $payload['data']['finance']['balance']);
+    }
+
+    public function test_report_list_detail_download_update_delete_and_audit(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+
+        $report = $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Awal',
+            'report_type' => 'work_program_report',
+            'sources' => ['work_programs'],
+        ])->assertCreated()->json('data.id');
+
+        $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Kegiatan',
+            'report_type' => 'activity_report',
+            'sources' => ['activities'],
+        ])->assertCreated();
+
+        $this->getJson('/internal/reports')->assertOk()->assertJsonPath('total', 2);
+        $this->getJson('/internal/reports?report_type=work_program_report')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/internal/reports?search=Laporan Kegiatan')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/internal/reports?per_page=1')->assertOk()->assertJsonPath('per_page', 1)->assertJsonCount(1, 'data');
+
+        $this->getJson("/internal/reports/{$report}")->assertOk()->assertJsonPath('data.title', 'Laporan Awal');
+        $this->get("/internal/reports/{$report}/download")->assertOk();
+
+        $this->putJson("/internal/reports/{$report}", ['title' => 'Laporan Revisi'])
+            ->assertOk()
+            ->assertJsonPath('data.title', 'Laporan Revisi');
+
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'update_report',
+            'module' => 'reports',
+            'target_id' => $report,
+        ]);
+
+        $path = Report::findOrFail($report)->file_path;
+        Storage::disk('local')->assertExists($path);
+
+        $this->deleteJson("/internal/reports/{$report}")->assertOk();
+        Storage::disk('local')->assertMissing($path);
+        $this->assertDatabaseHas('audit_logs', [
+            'action' => 'delete_report',
+            'module' => 'reports',
+            'target_id' => $report,
+        ]);
+    }
+
+    public function test_guest_and_ketua_report_access_rules(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+        $reportId = $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan RBAC',
+            'report_type' => 'organization_summary',
+            'sources' => ['work_programs'],
+        ])->assertCreated()->json('data.id');
+
+        auth()->logout();
+        $this->getJson('/internal/reports')->assertUnauthorized();
+        $this->getJson("/internal/reports/{$reportId}")->assertUnauthorized();
+        $this->getJson("/internal/reports/{$reportId}/download")->assertUnauthorized();
+        $this->postJson('/internal/reports/generate', [])->assertUnauthorized();
+
+        $this->actingAs($this->ketua);
+        $this->getJson('/internal/reports')->assertOk();
+        $this->getJson("/internal/reports/{$reportId}")->assertOk();
+        $this->get("/internal/reports/{$reportId}/download")->assertOk();
+        $this->postJson('/internal/reports/generate', [])->assertForbidden();
+        $this->putJson("/internal/reports/{$reportId}", [])->assertForbidden();
+        $this->deleteJson("/internal/reports/{$reportId}")->assertForbidden();
+    }
+}

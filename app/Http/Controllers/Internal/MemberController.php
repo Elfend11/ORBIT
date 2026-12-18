@@ -118,9 +118,11 @@ class MemberController extends Controller
             return response()->json(['message' => 'Anggota tidak dapat dihapus karena masih memiliki penugasan atau kegiatan.'], 422);
         }
 
-        $old = $member->toArray();
-        $member->delete();
-        $this->auditLogService->record($request->user(), 'delete', 'members', $old['id'], $old, null);
+        DB::transaction(function () use ($request, $member) {
+            $old = $member->toArray();
+            $member->delete();
+            $this->auditLogService->record($request->user(), 'delete', 'members', $old['id'], $old, null);
+        });
 
         return response()->json(['message' => 'Anggota dihapus.']);
     }

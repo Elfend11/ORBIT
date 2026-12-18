@@ -7,6 +7,7 @@ use App\Models\Position;
 use App\Services\AuditLogService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class PositionController extends Controller
 {
@@ -27,8 +28,12 @@ class PositionController extends Controller
             'description' => ['nullable', 'string'],
         ]);
 
-        $position = Position::create($validated);
-        $this->auditLogService->record($request->user(), 'create', 'positions', $position->id, null, $position->toArray());
+        $position = DB::transaction(function () use ($validated, $request) {
+            $position = Position::create($validated);
+            $this->auditLogService->record($request->user(), 'create', 'positions', $position->id, null, $position->toArray());
+
+            return $position;
+        });
 
         return response()->json(['data' => $position], 201);
     }
@@ -41,9 +46,13 @@ class PositionController extends Controller
             'description' => ['nullable', 'string'],
         ]);
 
-        $old = $position->toArray();
-        $position->update($validated);
-        $this->auditLogService->record($request->user(), 'update', 'positions', $position->id, $old, $position->toArray());
+        $position = DB::transaction(function () use ($validated, $position, $request) {
+            $old = $position->toArray();
+            $position->update($validated);
+            $this->auditLogService->record($request->user(), 'update', 'positions', $position->id, $old, $position->fresh()->toArray());
+
+            return $position->fresh();
+        });
 
         return response()->json(['data' => $position]);
     }
@@ -54,9 +63,11 @@ class PositionController extends Controller
             return response()->json(['message' => 'Jabatan tidak dapat dihapus karena masih digunakan anggota.'], 422);
         }
 
-        $old = $position->toArray();
-        $position->delete();
-        $this->auditLogService->record($request->user(), 'delete', 'positions', $old['id'], $old, null);
+        DB::transaction(function () use ($request, $position) {
+            $old = $position->toArray();
+            $position->delete();
+            $this->auditLogService->record($request->user(), 'delete', 'positions', $old['id'], $old, null);
+        });
 
         return response()->json(['message' => 'Jabatan dihapus.']);
     }

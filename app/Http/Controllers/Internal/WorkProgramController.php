@@ -8,6 +8,7 @@ use App\Services\AuditLogService;
 use App\Services\ProgressService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class WorkProgramController extends Controller
 {
@@ -37,12 +38,16 @@ class WorkProgramController extends Controller
             'status' => ['nullable', 'string', 'in:planned,ongoing,completed,cancelled'],
         ]);
 
-        $program = WorkProgram::create([
-            ...$validated,
-            'created_by' => $request->user()->id,
-        ]);
+        $program = DB::transaction(function () use ($validated, $request) {
+            $program = WorkProgram::create([
+                ...$validated,
+                'created_by' => $request->user()->id,
+            ]);
 
-        $this->auditLogService->record($request->user(), 'create', 'work_programs', $program->id, null, $program->toArray());
+            $this->auditLogService->record($request->user(), 'create', 'work_programs', $program->id, null, $program->toArray());
+
+            return $program;
+        });
 
         return response()->json(['data' => $program], 201);
     }
@@ -65,22 +70,31 @@ class WorkProgramController extends Controller
             'status' => ['sometimes', 'string', 'in:planned,ongoing,completed,cancelled'],
         ]);
 
-        $old = $workProgram->toArray();
-        $workProgram->update($validated);
-        $this->auditLogService->record($request->user(), 'update', 'work_programs', $workProgram->id, $old, $workProgram->toArray());
+        $workProgram = DB::transaction(function () use ($validated, $workProgram, $request) {
+            $old = $workProgram->toArray();
+            $workProgram->update($validated);
+            $this->auditLogService->record($request->user(), 'update', 'work_programs', $workProgram->id, $old, $workProgram->fresh()->toArray());
+
+            return $workProgram->fresh();
+        });
 
         return response()->json(['data' => $workProgram]);
     }
 
     public function destroy(Request $request, WorkProgram $workProgram): JsonResponse
     {
-        if ($workProgram->tasks()->exists()) {
-            return response()->json(['message' => 'Program kerja tidak dapat dihapus karena masih memiliki tugas.'], 422);
+        if ($workProgram->tasks()->exists() || $workProgram->progressAdjustments()->exists()
+            || $workProgram->activities()->exists() || $workProgram->evaluations()->exists()) {
+            return response()->json([
+                'message' => 'Program kerja tidak dapat dihapus karena masih memiliki tugas, penyesuaian progres, kegiatan, atau evaluasi.',
+            ], 422);
         }
 
-        $old = $workProgram->toArray();
-        $workProgram->delete();
-        $this->auditLogService->record($request->user(), 'delete', 'work_programs', $old['id'], $old, null);
+        DB::transaction(function () use ($request, $workProgram) {
+            $old = $workProgram->toArray();
+            $workProgram->delete();
+            $this->auditLogService->record($request->user(), 'delete', 'work_programs', $old['id'], $old, null);
+        });
 
         return response()->json(['message' => 'Program kerja dihapus.']);
     }

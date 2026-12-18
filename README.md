@@ -1,66 +1,122 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# ORBIT
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+**Organization Management & Monitoring System**  
+**Organize. Collaborate. Monitor.**
 
-## About Laravel
+ORBIT adalah backend Laravel untuk pengelolaan administrasi dan monitoring satu organisasi. Sistem menyediakan API publik untuk informasi yang telah disetujui serta endpoint internal untuk admin dengan dua peran: **Ketua** (read-only) dan **Sekretaris** (pengelola operasional). Anggota tidak memiliki akun dan registrasi publik tidak tersedia.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Status
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+Repositori ini berisi backend Laravel 12. Pengembangan UI Vue dan deployment belum menjadi bagian dari cakupan backend M12. Jangan menganggap environment produksi atau koneksi MySQL target telah diverifikasi hanya berdasarkan test SQLite.
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Teknologi dan prasyarat
 
-## Learning Laravel
+- PHP 8.2+
+- Composer
+- MySQL 8.0+ untuk instalasi sistem
+- Ekstensi PHP `pdo_mysql`, `fileinfo`, dan `zip` untuk koneksi database dan pemrosesan dokumen
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+## Menyiapkan environment lokal
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+1. Pasang dependency PHP:
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+   ```powershell
+   composer install
+   ```
 
-## Laravel Sponsors
+2. Salin template environment dan buat application key:
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+   ```powershell
+   Copy-Item .env.example .env
+   php artisan key:generate
+   ```
 
-### Premium Partners
+3. Buat database MySQL kosong, lalu atur `.env` lokal dengan koneksi database tersebut:
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[WebReinvent](https://webreinvent.com/)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Jump24](https://jump24.co.uk)**
-- **[Redberry](https://redberry.international/laravel/)**
-- **[Active Logic](https://activelogic.com)**
-- **[byte5](https://byte5.de)**
-- **[OP.GG](https://op.gg)**
+   ```dotenv
+   APP_NAME=ORBIT
+   APP_ENV=local
+   APP_DEBUG=true
+   APP_URL=http://127.0.0.1:8000
 
-## Contributing
+   DB_CONNECTION=mysql
+   DB_HOST=127.0.0.1
+   DB_PORT=3306
+   DB_DATABASE=orbit
+   DB_USERNAME=orbit
+   DB_PASSWORD=<password-lokal>
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+   FILESYSTEM_DISK=local
+   ```
 
-## Code of Conduct
+   Jangan menyalin kredensial ke Git. Gunakan secret manager atau environment variables aman pada server.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+4. Jalankan migration dan siapkan akun awal. `AdminSeeder` hanya membuat akun jika password untuk kedua peran diberikan melalui environment; tidak ada password default:
 
-## Security Vulnerabilities
+   ```powershell
+   $env:ORBIT_KETUA_EMAIL = 'ketua@example.org'
+   $env:ORBIT_KETUA_NAME = 'Ketua Organisasi'
+   $env:ORBIT_KETUA_PASSWORD = '<password-kuat-ketua>'
+   $env:ORBIT_SEKRETARIS_EMAIL = 'sekretaris@example.org'
+   $env:ORBIT_SEKRETARIS_NAME = 'Sekretaris Organisasi'
+   $env:ORBIT_SEKRETARIS_PASSWORD = '<password-kuat-sekretaris>'
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+   php artisan migrate
+   php artisan db:seed
+   ```
 
-## License
+   Atur password kuat secara lokal sebelum menjalankan seeder. Perintah `db:seed` menjalankan `RoleSeeder` dan `AdminSeeder`; jika password tidak disediakan, role tetap dibuat tetapi akun admin tidak dibuat.
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+5. Jalankan server development:
+
+   ```powershell
+   php artisan serve
+   ```
+
+## Menjalankan test
+
+Test menggunakan SQLite in-memory agar tidak menyentuh database development. Jalankan di PowerShell:
+
+```powershell
+$env:DB_CONNECTION = 'sqlite'
+$env:DB_DATABASE = ':memory:'
+php artisan test
+```
+
+Variabel tersebut hanya berlaku pada proses/session PowerShell dan tidak mengubah `.env`. Test SQLite tidak menggantikan validasi integrasi terhadap MySQL target.
+
+## Data dan file privat
+
+LPJ, lampiran keuangan, dan arsip laporan disimpan pada disk privat `local`. File tersebut tidak dimaksudkan untuk dipublikasikan melalui symbolic link `public/storage`; akses unduh harus melalui endpoint internal terautentikasi. Jangan memindahkan file privat ke direktori publik.
+
+Endpoint informasi publik menggunakan prefix `/public`. Endpoint pengelolaan dan monitoring internal menggunakan prefix `/internal` serta memerlukan sesi admin; akses tulis dibatasi kepada Sekretaris.
+
+## Validasi dan checklist sebelum deployment
+
+### Sudah diverifikasi (environment development XAMPP)
+
+- [x] Koneksi mengarah ke schema `orbit`; server yang aktif adalah **MariaDB 10.4.32**, bukan MySQL 8.0.
+- [x] Seluruh 10 file migration tercatat `Ran`; tidak ada migration pending.
+- [x] Pemeriksaan metadata menemukan 34 tabel InnoDB, 32 foreign key, dan 13 unique constraint. Kolom nominal menggunakan `DECIMAL(15,2)`, progres `DECIMAL(5,2)`, dan kolom JSON MariaDB berupa `LONGTEXT` dengan constraint `JSON_VALID`.
+- [x] Smoke test opt-in pada schema development lulus: login, dashboard, public API, CRUD organisasi, progres, upload/unduh LPJ, transaksi dan saldo, evaluasi, laporan, audit log, serta konten publik. Uji constraint unique dan foreign key juga lulus; data uji di-rollback.
+- [x] File LPJ dan laporan diuji melalui disk privat; disk `local` tidak mengaktifkan serving melalui URL publik.
+
+Validasi di atas hanya membuktikan perilaku pada environment development MariaDB tersebut; tidak membuktikan kompatibilitas atau kesiapan production.
+
+### Belum diverifikasi
+
+- [ ] Koneksi, migrations, dan smoke test pada **MySQL 8.0+** yang menjadi target instalasi.
+- [ ] Perilaku pada environment production, konfigurasi web server, HTTPS, deployment, backup/restore, dan monitoring.
+- [ ] UI/frontend; pengujian M12 hanya mencakup backend.
+
+### Membutuhkan konfigurasi environment target
+
+- [ ] Siapkan MySQL 8.0+ dan akun database dengan hak minimum yang diperlukan, lalu verifikasi nama schema dan kredensial tanpa mengekspos secret.
+- [ ] Atur `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL` HTTPS, `APP_KEY`, dan secret database melalui secret store.
+- [ ] Provision password unik untuk akun Ketua dan Sekretaris; jangan gunakan kredensial uji.
+- [ ] Tinjau backup, retensi, dan prosedur pemulihan. Jalankan `php artisan migrate --force` hanya setelah backup, persetujuan perubahan, dan verifikasi dampak migration pada target.
+- [ ] Pastikan user aplikasi dapat mengakses `storage` dan `bootstrap/cache`, serta file privat tidak tersaji dari web root.
+- [ ] Jalankan ulang smoke test pada target, termasuk login, otorisasi peran, privasi informasi publik, file privat, dan audit log.
+- [ ] Aktifkan logging, pemantauan, HTTPS, serta prosedur rotasi secret.
+
+Deployment tidak dilakukan sebagai bagian dari M12. M12-03 tetap In Progress sampai MySQL 8.0+ target dan smoke test pada environment tersebut berhasil diverifikasi; aplikasi belum dinyatakan siap production.

@@ -5,7 +5,6 @@ namespace App\Services;
 use App\Models\Activity;
 use App\Models\ActivitySchedule;
 use App\Models\AuditLog;
-use App\Models\FinancialTransaction;
 use App\Models\Member;
 use App\Models\Task;
 use App\Models\WorkProgram;
@@ -13,6 +12,10 @@ use Illuminate\Support\Facades\DB;
 
 class DashboardService
 {
+    public function __construct(private readonly FinanceService $financeService)
+    {
+    }
+
     public function getSummary(): array
     {
         $totalActiveMembers = Member::where('status', 'active')->count();
@@ -64,9 +67,10 @@ class DashboardService
                 'location' => $schedule->location,
             ]);
 
-        $totalIncome = (float) FinancialTransaction::where('type', 'income')->sum('amount');
-        $totalExpense = (float) FinancialTransaction::where('type', 'expense')->sum('amount');
-        $balance = round($totalIncome - $totalExpense, 2);
+        $financeSummary = $this->financeService->summary();
+        $totalIncome = $financeSummary['total_income'];
+        $totalExpense = $financeSummary['total_expense'];
+        $balance = $financeSummary['balance'];
 
         $recentAuditLogs = AuditLog::query()
             ->select('id', 'admin_id', 'role_name', 'action', 'module', 'target_id', 'created_at')
