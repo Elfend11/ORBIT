@@ -141,13 +141,35 @@
 ### Catatan Validasi M12-03 (Environment Development)
 
 - Konfigurasi dan schema aktif mengarah ke database `orbit`. Server XAMPP yang tersedia melaporkan **MariaDB 10.4.32**, bukan MySQL 8.0+ yang ditetapkan sebagai target; hasil ini tidak dapat dianggap sebagai validasi MySQL 8.
-- `php artisan migrate:status` menunjukkan seluruh 10 migration tercatat `Ran`, tanpa migration pending. Tidak ada migration dijalankan atau diubah.
+- Pada validasi sebelum remediasi backend, `php artisan migrate:status` menunjukkan seluruh 10 migration lama tercatat `Ran`, tanpa migration pending. Tidak ada migration dijalankan atau diubah pada database development/pengguna; enam migration remediasi `2026_12_19_000001`–`000006` yang ditambahkan kemudian berstatus belum dijalankan.
 - Pemeriksaan metadata read-only menemukan 34 tabel InnoDB, 32 foreign key, 13 unique constraint, kolom transaksi keuangan `DECIMAL(15,2)`, progres `DECIMAL(5,2)`, serta kolom JSON MariaDB berupa `LONGTEXT` dengan constraint `JSON_VALID`.
 - Smoke test terisolasi: `$env:ORBIT_MYSQL_SMOKE='1'; php artisan test tests\Feature\MySqlSmokeTest.php` — **1 test lulus, 63 assertions, exit code 0** pada MariaDB tersebut. Alur mencakup login, dashboard, public API, CRUD organisasi, tugas dan progres, LPJ upload/download, transaksi dan saldo, evaluasi, laporan dan JSON persistence, audit log, serta konten publik. Probe unique/FK turut lulus.
 - Semua data smoke test berada dalam transaksi; test memastikan data admin uji hilang setelah rollback. File uji menggunakan direktori storage privat terpisah yang dibersihkan saat teardown. Tidak ada data organisasi existing yang diubah secara permanen.
 - Asersi awal pada smoke test mengharapkan field `status` dari public content API. Field itu memang tidak diekspos oleh `PublicContentResource`; asersi diperbaiki agar memverifikasi slug dan judul yang memang merupakan kontrak publik. Tidak ditemukan bug aplikasi dari kegagalan tersebut.
 - `README.md` memisahkan validasi yang sudah dilakukan, hal yang belum diverifikasi, dan konfigurasi yang wajib dilakukan pada environment target.
 - **M12-03 tetap In Progress** karena MySQL 8.0+ target belum tersedia untuk validasi. Deployment tidak dilakukan; `.env` dan migration lama tidak diubah.
+
+### Catatan Remediasi Backend (REM-05 s.d. REM-12)
+
+- **Status keseluruhan:** implementasi backend selesai dan teruji pada SQLite in-memory; **enam migration baru belum dijalankan** pada database development/pengguna dan validasi MySQL 8.0+ tetap pending. `.env`, database pengguna, dan frontend tidak diubah; tidak ada commit/push.
+
+| ID | Cakupan | Hasil |
+| :--- | :--- | :--- |
+| REM-05 / REM-06 | Profil organisasi draft terpisah dari data terbit; draft tidak pernah publik; backfill profil lama sebagai published | Done (backend) |
+| REM-07 | Laporan mendukung `json` (default), `pdf`, `xlsx`, dan `docx` | Done (backend) |
+| REM-08 | Upload foto anggota & logo organisasi ke disk privat; endpoint publik hanya melayani media yang memenuhi aturan publikasi | Done (backend) |
+| REM-09 | Otorisasi Laravel Policies (`$this->authorize`) di seluruh controller internal; middleware hanya auth/peran; route `/internal/operational-check` dihapus | Done (backend) |
+| REM-10 | Audit log append-only di level aplikasi dan database (trigger `BEFORE UPDATE`/`BEFORE DELETE`) | Done (backend), migration pending dijalankan |
+| REM-11 | Target MySQL 8.0+ | Blocked: environment development hanya MariaDB 10.4.32; migration baru belum dijalankan; `.env` tidak diubah |
+| REM-12 | Hapus `app/Models/User.php` dan `UserFactory` setelah audit dependensi | Done; migration/tabel `users` lama dibiarkan |
+
+- **Endpoint baru/berubah:** `/internal/admins` (CRUD/aktivasi/nonaktifkan), `/internal/tasks/{task}/verify`, `/internal/organization-profile` (draft/publish/logo), `/internal/members/{member}/photo`, `/public/members/{member}/photo`, `/public/organization/logo`, dan `POST /internal/reports/generate` menerima `format`. Kontrak lengkap: `docs/api.md`.
+- **Aturan yang dipertahankan:** `work_programs.division_id` wajib (REM-01); state machine LPJ + revisi chain + `lpj_document_versions` append-only (REM-02); tipe kategori keuangan tidak dapat diubah saat dipakai transaksi (REM-03); Ketua read-only kecuali menonaktifkan Sekretaris; Sekretaris pengelola operasional; anggota tanpa akun; tugas `Selesai` hanya melalui verifikasi Sekretaris; ekstraksi LPJ tidak otomatis membuat transaksi keuangan.
+- **Migration baru (belum dijalankan):** `2026_12_19_000001_add_fr19_fields_to_work_programs_table.php`, `2026_12_19_000002_enhance_lpj_state_machine_and_revisions.php`, `2026_12_19_000003_create_lpj_document_versions_table.php`, `2026_12_19_000004_add_draft_and_publish_to_organization_profiles_table.php`, `2026_12_19_000005_add_export_format_to_reports_table.php`, `2026_12_19_000006_add_audit_log_append_only_triggers.php`.
+- **Pengujian akhir (SQLite in-memory):** `$env:DB_CONNECTION='sqlite'; $env:DB_DATABASE=':memory:'; php artisan test` → **147 passed, 1 skipped, 1500 assertions, 0 failed** (exit code 0). Test yang di-skip adalah `MySqlSmokeTest` (opt-in `ORBIT_MYSQL_SMOKE=1`, tidak dijalankan karena target MySQL 8 belum tersedia).
+- **Test baru remediasi:** `TaskVerificationTest`, `AdminAccountManagementTest`, `MediaManagementTest`, `AuditLogImmutabilityTest`; perluasan `OrganizationProfileTest`, `EvaluationReportingTest`, dan `AuthorizationPolicyTest`.
+- **Dokumentasi:** `docs/api.md` dibuat; `docs/database.md`, `docs/architecture.md`, `docs/tasks.md`, dan `README.md` diperbarui. `docs/design.md` tidak diubah.
+- **M12-03 tetap In Progress:** enam migration remediasi harus divalidasi/dijalankan pada MySQL 8.0+ setelah backup dan persetujuan; smoke test MySQL 8 belum dapat dijalankan pada environment saat ini.
 
 ---
 
@@ -159,7 +181,7 @@
 | Auth & RBAC | Session Cookie + Policies | `roles`, `admins` | Topbar & Role Badge | M3-01, M3-02 |
 | Anggota, Proker, Tugas, Jadwal | Service Layer + Eloquent | `divisions`, `positions`, `members`, `work_programs`, `tasks`, `activities` | Tables, Forms, Badges | M6-01, M6-02, M6-03 |
 | Monitoring Progres | `ProgressService` | `tasks`, `progress_adjustments` | Progress Bar & Modal | M7-01, M7-02 |
-| LPJ & Ekstraksi | Private Storage + Parser | `lpj_documents`, `lpj_extractions`, `lpj_committee_members`, `lpj_financial_items` | Dropzone & Review UI | M8-01, M8-02 |
+| LPJ & Ekstraksi | Private Storage + Parser | `lpj_documents`, `lpj_document_versions`, `lpj_extractions`, `lpj_committee_members`, `lpj_financial_items` | Dropzone & Review UI | M8-01, M8-02 |
 | Keuangan | `FinanceService` | `financial_categories`, `financial_transactions`, `financial_attachments` | Finance Cards & Table | M9-01 |
 | Evaluasi & Laporan | `ReportService` | `evaluations`, `reports` | Report Table & Export | M10-01, M10-02 |
 | Audit Log | `AuditLogService` (Append-only) | `audit_logs` | Audit Table | M11-01 |

@@ -11,6 +11,9 @@ class WorkProgram extends Model
     protected $fillable = [
         'title',
         'description',
+        'objective',
+        'target',
+        'division_id',
         'period_year',
         'start_date',
         'end_date',
@@ -34,6 +37,11 @@ class WorkProgram extends Model
     public function creator(): BelongsTo
     {
         return $this->belongsTo(Admin::class, 'created_by');
+    }
+
+    public function division(): BelongsTo
+    {
+        return $this->belongsTo(Division::class);
     }
 
     public function tasks(): HasMany

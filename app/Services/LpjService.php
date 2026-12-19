@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Models\Admin;
 use App\Models\LpjDocument;
+use App\Models\LpjDocumentVersion;
 use App\Models\LpjExtraction;
 use App\Support\PrivateFile;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -23,19 +25,31 @@ class LpjService
     public function store(UploadedFile $file, int $activityId, Admin $admin): LpjDocument
     {
         $extension = strtolower($file->getClientOriginalExtension());
-        $storedName = Str::uuid()->toString() . '.' . $extension;
-        $path = $file->storeAs('lpj/' . now()->format('Y/m'), $storedName, 'local');
+        $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
 
         try {
             return DB::transaction(function () use ($file, $activityId, $admin, $extension, $path) {
                 $document = LpjDocument::create([
                     'activity_id' => $activityId,
+                    'revision_number' => 1,
                     'original_filename' => $file->getClientOriginalName(),
                     'file_path' => $path,
                     'file_type' => $extension,
                     'file_size' => $file->getSize(),
                     'verification_status' => 'uploaded',
                     'uploaded_by' => $admin->id,
+                ]);
+
+                LpjDocumentVersion::create([
+                    'lpj_document_id' => $document->id,
+                    'revision_number' => 1,
+                    'original_filename' => $document->original_filename,
+                    'file_path' => $path,
+                    'file_type' => $extension,
+                    'file_size' => $document->file_size,
+                    'uploaded_by' => $admin->id,
+                    'revision_reason' => null,
+                    'created_at' => now(),
                 ]);
 
                 $this->auditLogService->record(
@@ -57,6 +71,14 @@ class LpjService
 
     public function extract(LpjDocument $document, Admin $admin): LpjExtraction
     {
+        if ($document->verification_status === 'verified') {
+            throw new RuntimeException('Dokumen yang sudah terverifikasi tidak dapat diekstraksi ulang.');
+        }
+
+        if (! in_array($document->verification_status, ['uploaded', 'extracted'], true)) {
+            throw new RuntimeException('Dokumen hanya dapat diekstraksi dari status uploaded atau extracted.');
+        }
+
         $old = $this->documentSnapshot($document->fresh(['extraction']));
 
         try {
@@ -105,28 +127,38 @@ class LpjService
             report($e);
 
             DB::transaction(function () use ($document, $admin, $old) {
-                $document->extraction()->updateOrCreate(
-                    ['lpj_document_id' => $document->id],
-                    [
-                        'raw_payload' => [
-                            'error' => 'Ekstraksi gagal. Periksa format dan keterbacaan dokumen.',
-                            'parser' => $document->file_type,
-                            'failed_at' => now()->toIso8601String(),
-                        ],
-                        'verified_by' => null,
-                        'verified_at' => null,
-                    ]
-                );
+                $locked = LpjDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+                $extraction = $locked->extraction()->with(['committeeMembers', 'financialItems'])->first();
 
-                $document->update(['verification_status' => 'rejected']);
+                if ($extraction) {
+                    $extraction->committeeMembers()->delete();
+                    $extraction->financialItems()->delete();
+                    $extraction->delete();
+                }
+
+                $locked->extraction()->create([
+                    'raw_payload' => [
+                        'error' => 'Ekstraksi gagal. Periksa format dan keterbacaan dokumen.',
+                        'parser' => $locked->file_type,
+                        'failed_at' => now()->toIso8601String(),
+                    ],
+                    'verified_by' => null,
+                    'verified_at' => null,
+                ]);
+
+                $locked->update([
+                    'verification_status' => 'rejected',
+                    'reviewed_at' => null,
+                    'reviewed_by' => null,
+                ]);
 
                 $this->auditLogService->record(
                     $admin,
                     'extract_failed',
                     'lpj_documents',
-                    $document->id,
+                    $locked->id,
                     $old,
-                    $this->documentSnapshot($document->fresh(['extraction']))
+                    $this->documentSnapshot($locked->fresh(['extraction']))
                 );
             });
 
@@ -146,6 +178,10 @@ class LpjService
 
             if ($document->verification_status === 'verified') {
                 throw new RuntimeException('Dokumen yang sudah terverifikasi tidak dapat dikoreksi.');
+            }
+
+            if (! in_array($document->verification_status, ['extracted', 'reviewed'], true)) {
+                throw new RuntimeException('Dokumen harus melalui ekstraksi sebelum direview.');
             }
 
             $old = $this->documentSnapshot($document->fresh(['extraction.committeeMembers', 'extraction.financialItems']));
@@ -175,9 +211,11 @@ class LpjService
                 $this->syncFinancialItems($extraction, $data['financial_items'] ?? []);
             }
 
-            if ($document->verification_status !== 'extracted') {
-                $document->update(['verification_status' => 'extracted']);
-            }
+            $document->update([
+                'verification_status' => 'reviewed',
+                'reviewed_at' => now(),
+                'reviewed_by' => $admin->id,
+            ]);
 
             $this->auditLogService->record(
                 $admin,
@@ -204,6 +242,10 @@ class LpjService
                 throw new RuntimeException('Dokumen sudah terverifikasi.');
             }
 
+            if ($document->verification_status !== 'reviewed') {
+                throw new RuntimeException('Dokumen harus direview terlebih dahulu sebelum diverifikasi.');
+            }
+
             $old = $this->documentSnapshot($document->fresh(['extraction']));
 
             $document->extraction->update([
@@ -223,6 +265,185 @@ class LpjService
 
             return $document->fresh(['extraction.committeeMembers', 'extraction.financialItems', 'uploader:id,name', 'extraction.verifier:id,name']);
         });
+    }
+
+    public function reject(LpjDocument $document, string $reason, Admin $admin): LpjDocument
+    {
+        return DB::transaction(function () use ($document, $reason, $admin) {
+            if ($document->verification_status === 'verified') {
+                throw new RuntimeException('Dokumen yang sudah terverifikasi tidak dapat ditolak.');
+            }
+
+            if ($document->verification_status === 'rejected') {
+                throw new RuntimeException('Dokumen sudah dalam status ditolak.');
+            }
+
+            $old = $this->documentSnapshot($document->fresh(['extraction']));
+
+            $document->update([
+                'verification_status' => 'rejected',
+                'rejection_reason' => $reason,
+                'rejected_at' => now(),
+                'rejected_by' => $admin->id,
+            ]);
+
+            $this->auditLogService->record(
+                $admin,
+                'reject',
+                'lpj_documents',
+                $document->id,
+                $old,
+                $this->documentSnapshot($document->fresh(['extraction']))
+            );
+
+            return $document->fresh(['uploader:id,name', 'rejector:id,name']);
+        });
+    }
+
+    public function reupload(LpjDocument $document, UploadedFile $file, Admin $admin): LpjDocument
+    {
+        if ($document->verification_status !== 'rejected') {
+            throw new RuntimeException('Hanya dokumen berstatus ditolak yang dapat diunggah ulang.');
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension());
+        $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
+
+        try {
+            return DB::transaction(function () use ($document, $file, $admin, $extension, $path) {
+                $locked = LpjDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+
+                if ($locked->verification_status !== 'rejected') {
+                    throw new RuntimeException('Hanya dokumen berstatus ditolak yang dapat diunggah ulang.');
+                }
+
+                $locked->load(['extraction.committeeMembers', 'extraction.financialItems']);
+                $old = $this->documentSnapshot($locked);
+                $newRevision = $locked->revision_number + 1;
+                $rejectionReason = $locked->rejection_reason;
+
+                LpjDocumentVersion::create([
+                    'lpj_document_id' => $locked->id,
+                    'revision_number' => $newRevision,
+                    'original_filename' => $file->getClientOriginalName(),
+                    'file_path' => $path,
+                    'file_type' => $extension,
+                    'file_size' => $file->getSize(),
+                    'uploaded_by' => $admin->id,
+                    'revision_reason' => $rejectionReason,
+                    'created_at' => now(),
+                ]);
+
+                $extraction = $locked->extraction;
+                if ($extraction) {
+                    $extraction->committeeMembers()->delete();
+                    $extraction->financialItems()->delete();
+                    $extraction->delete();
+                }
+
+                $locked->update([
+                    'original_filename' => $file->getClientOriginalName(),
+                    'file_path' => $path,
+                    'file_type' => $extension,
+                    'file_size' => $file->getSize(),
+                    'verification_status' => 'uploaded',
+                    'rejection_reason' => null,
+                    'rejected_at' => null,
+                    'rejected_by' => null,
+                    'reviewed_at' => null,
+                    'reviewed_by' => null,
+                    'uploaded_by' => $admin->id,
+                    'revision_number' => $newRevision,
+                ]);
+
+                $this->auditLogService->record(
+                    $admin,
+                    'reupload',
+                    'lpj_documents',
+                    $locked->id,
+                    $old,
+                    $this->documentSnapshot($locked->fresh(['extraction']))
+                );
+
+                return $locked->fresh(['activity:id,title', 'uploader:id,name']);
+            });
+        } catch (\Throwable $e) {
+            Storage::disk('local')->delete($path);
+            throw $e;
+        }
+    }
+
+    public function revise(LpjDocument $verifiedDocument, UploadedFile $file, Admin $admin): LpjDocument
+    {
+        if ($verifiedDocument->verification_status !== 'verified') {
+            throw new RuntimeException('Revisi pasca-verifikasi hanya dapat dibuat dari dokumen yang sudah terverifikasi.');
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension());
+        $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
+
+        try {
+            return DB::transaction(function () use ($verifiedDocument, $file, $admin, $extension, $path) {
+                $parent = LpjDocument::query()->whereKey($verifiedDocument->id)->lockForUpdate()->firstOrFail();
+
+                if ($parent->verification_status !== 'verified') {
+                    throw new RuntimeException('Revisi pasca-verifikasi hanya dapat dibuat dari dokumen yang sudah terverifikasi.');
+                }
+
+                $newRevision = $parent->revision_number + 1;
+                $alreadyExists = LpjDocument::query()
+                    ->where('parent_document_id', $parent->id)
+                    ->where('revision_number', $newRevision)
+                    ->exists();
+
+                if ($alreadyExists) {
+                    throw new RuntimeException('Revisi untuk dokumen terverifikasi ini sudah dibuat atau sedang diproses.');
+                }
+
+                $revision = LpjDocument::create([
+                    'activity_id' => $parent->activity_id,
+                    'parent_document_id' => $parent->id,
+                    'revision_number' => $newRevision,
+                    'original_filename' => $file->getClientOriginalName(),
+                    'file_path' => $path,
+                    'file_type' => $extension,
+                    'file_size' => $file->getSize(),
+                    'verification_status' => 'uploaded',
+                    'uploaded_by' => $admin->id,
+                ]);
+
+                LpjDocumentVersion::create([
+                    'lpj_document_id' => $revision->id,
+                    'revision_number' => $newRevision,
+                    'original_filename' => $revision->original_filename,
+                    'file_path' => $path,
+                    'file_type' => $extension,
+                    'file_size' => $revision->file_size,
+                    'uploaded_by' => $admin->id,
+                    'revision_reason' => 'Revisi pasca-verifikasi dari LPJ #' . $parent->id,
+                    'created_at' => now(),
+                ]);
+
+                $this->auditLogService->record(
+                    $admin,
+                    'revise',
+                    'lpj_documents',
+                    $revision->id,
+                    ['parent_document_id' => $parent->id],
+                    $this->documentSnapshot($revision)
+                );
+
+                return $revision->load(['activity:id,title', 'uploader:id,name', 'parentDocument:id,verification_status,revision_number']);
+            });
+        } catch (\Throwable $e) {
+            Storage::disk('local')->delete($path);
+
+            if ($e instanceof QueryException && $this->isUniqueConstraintViolation($e)) {
+                throw new RuntimeException('Revisi untuk dokumen terverifikasi ini sudah dibuat atau sedang diproses.', 0, $e);
+            }
+
+            throw $e;
+        }
     }
 
     public function downloadPath(LpjDocument $document): string
@@ -471,6 +692,16 @@ class LpjService
                 'amount' => $amount,
             ]);
         }
+    }
+
+    private function isUniqueConstraintViolation(QueryException $exception): bool
+    {
+        $driverCode = (int) ($exception->errorInfo[1] ?? 0);
+        $message = $exception->getMessage();
+
+        return $driverCode === 1062
+            || str_contains($message, 'Duplicate entry')
+            || str_contains($message, 'UNIQUE constraint failed');
     }
 
     private function documentSnapshot(LpjDocument $document): array

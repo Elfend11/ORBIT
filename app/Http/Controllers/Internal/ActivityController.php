@@ -17,6 +17,8 @@ class ActivityController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Activity::class);
+
         $activities = Activity::with(['workProgram:id,title', 'schedules', 'responsibles:id,full_name'])
             ->latest('id')
             ->paginate($request->integer('per_page', 15));
@@ -26,6 +28,8 @@ class ActivityController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', Activity::class);
+
         $validated = $request->validate([
             'work_program_id' => ['nullable', 'integer', 'exists:work_programs,id'],
             'title' => ['required', 'string', 'max:200'],
@@ -65,6 +69,8 @@ class ActivityController extends Controller
 
     public function show(Activity $activity): JsonResponse
     {
+        $this->authorize('view', $activity);
+
         return response()->json([
             'data' => $activity->load(['workProgram:id,title', 'schedules', 'responsibles:id,full_name']),
         ]);
@@ -72,6 +78,8 @@ class ActivityController extends Controller
 
     public function update(Request $request, Activity $activity): JsonResponse
     {
+        $this->authorize('update', $activity);
+
         $validated = $request->validate([
             'work_program_id' => ['nullable', 'integer', 'exists:work_programs,id'],
             'title' => ['sometimes', 'string', 'max:200'],
@@ -113,6 +121,8 @@ class ActivityController extends Controller
 
     public function destroy(Request $request, Activity $activity): JsonResponse
     {
+        $this->authorize('delete', $activity);
+
         if ($activity->lpjDocuments()->exists() || $activity->financialTransactions()->exists()
             || $activity->evaluations()->exists()) {
             return response()->json([

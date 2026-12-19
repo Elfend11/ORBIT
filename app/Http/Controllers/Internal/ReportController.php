@@ -19,6 +19,8 @@ class ReportController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Report::class);
+
         $filters = $request->validate([
             'report_type' => ['nullable', 'string', 'max:50'],
             'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
@@ -38,6 +40,8 @@ class ReportController extends Controller
 
     public function show(Report $report): JsonResponse
     {
+        $this->authorize('view', $report);
+
         return response()->json([
             'data' => $this->reportService->loadRelations($report),
         ]);
@@ -45,6 +49,8 @@ class ReportController extends Controller
 
     public function generate(GenerateReportRequest $request): JsonResponse
     {
+        $this->authorize('create', Report::class);
+
         $data = $request->safe()->all();
         $data['sources'] = $data['sources'] ?? ReportService::SOURCES;
 
@@ -64,6 +70,8 @@ class ReportController extends Controller
 
     public function update(UpdateReportRequest $request, Report $report): JsonResponse
     {
+        $this->authorize('update', $report);
+
         $report = $this->reportService->update($report, $request->safe()->all(), $request->user());
 
         return response()->json([
@@ -74,6 +82,8 @@ class ReportController extends Controller
 
     public function destroy(Request $request, Report $report): JsonResponse
     {
+        $this->authorize('delete', $report);
+
         $this->reportService->delete($report, $request->user());
 
         return response()->json(['message' => 'Laporan dihapus.']);
@@ -81,8 +91,10 @@ class ReportController extends Controller
 
     public function download(Report $report): BinaryFileResponse
     {
+        $this->authorize('view', $report);
+
         $path = $this->reportService->downloadPath($report);
 
-        return response()->download($path, basename($report->file_path));
+        return response()->download($path, $this->reportService->downloadName($report));
     }
 }

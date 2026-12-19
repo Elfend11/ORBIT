@@ -14,15 +14,18 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use InvalidArgumentException;
 use RuntimeException;
 
 class ReportService
 {
     public const SOURCES = ['work_programs', 'activities', 'tasks', 'evaluations', 'finance'];
+    public const FORMATS = ['json', 'pdf', 'xlsx', 'docx'];
 
     public function __construct(
         private readonly AuditLogService $auditLogService,
-        private readonly FinanceService $financeService
+        private readonly FinanceService $financeService,
+        private readonly ReportExportService $reportExportService
     ) {
     }
 
@@ -46,6 +49,11 @@ class ReportService
 
     public function generate(array $data, Admin $admin): Report
     {
+        $format = $data['format'] ?? 'json';
+        if (! in_array($format, self::FORMATS, true)) {
+            throw new InvalidArgumentException('Format laporan tidak didukung.');
+        }
+
         $sources = $data['sources'] ?? self::SOURCES;
         $filters = [
             'date_from' => $data['date_from'] ?? null,
@@ -64,14 +72,24 @@ class ReportService
             'generated_by' => ['id' => $admin->id, 'name' => $admin->name],
         ];
 
-        $path = 'reports/' . now()->format('Y/m') . '/' . Str::uuid()->toString() . '.json';
-        Storage::disk('local')->put($path, json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+        if ($format === 'json') {
+            $contents = json_encode($payload, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+            if ($contents === false) {
+                throw new RuntimeException('Konten laporan JSON gagal disusun.');
+            }
+        } else {
+            $contents = $this->reportExportService->export($payload, $format);
+        }
+
+        $path = 'reports/' . now()->format('Y/m') . '/' . Str::uuid()->toString() . '.' . $format;
+        PrivateFile::putContents($path, $contents);
 
         try {
-            return DB::transaction(function () use ($data, $path, $payload, $admin) {
+            return DB::transaction(function () use ($data, $path, $payload, $admin, $format) {
                 $report = Report::create([
                     'title' => $data['title'],
                     'report_type' => $data['report_type'],
+                    'format' => $format,
                     'file_path' => $path,
                     'parameters' => [
                         'sources' => $payload['meta']['sources'],
@@ -91,6 +109,7 @@ class ReportService
                     [
                         'title' => $report->title,
                         'report_type' => $report->report_type,
+                        'format' => $report->format,
                         'file_path' => $report->file_path,
                         'sources' => $payload['meta']['sources'],
                     ]
@@ -158,6 +177,17 @@ class ReportService
         }
 
         return $path;
+    }
+
+    public function downloadName(Report $report): string
+    {
+        $extension = strtolower(pathinfo((string) $report->file_path, PATHINFO_EXTENSION))
+            ?: ($report->format ?: 'json');
+        $title = trim((string) $report->title);
+        $baseName = $title !== '' ? $title : 'laporan';
+        $fallback = 'laporan.' . $extension;
+
+        return PrivateFile::downloadName($baseName . '.' . $extension, $fallback);
     }
 
     public function loadRelations(Report $report): Report

@@ -352,4 +352,112 @@ class EvaluationReportingTest extends TestCase
         $this->putJson("/internal/reports/{$reportId}", [])->assertForbidden();
         $this->deleteJson("/internal/reports/{$reportId}")->assertForbidden();
     }
+
+    public function test_report_exports_support_pdf_xlsx_and_docx_without_changing_finance(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+
+        $category = FinancialCategory::create(['name' => 'Dana Ekspor', 'type' => 'income']);
+        FinancialTransaction::create([
+            'category_id' => $category->id,
+            'type' => 'income',
+            'amount' => 125000,
+            'transaction_date' => '2026-12-02',
+            'description' => 'Transaksi ekspor',
+            'created_by' => $this->sekretaris->id,
+        ]);
+        $transactionsBefore = FinancialTransaction::count();
+
+        $this->postJson('/internal/reports/generate', [
+            'title' => 'Laporan Format Salah',
+            'report_type' => 'organization_summary',
+            'format' => 'html',
+        ])->assertStatus(422)->assertJsonValidationErrors(['format']);
+
+        foreach (['pdf', 'xlsx', 'docx'] as $format) {
+            $title = 'Laporan-' . strtoupper($format);
+
+            $response = $this->postJson('/internal/reports/generate', [
+                'title' => $title,
+                'report_type' => 'organization_summary',
+                'format' => $format,
+                'sources' => ['work_programs', 'activities', 'tasks', 'evaluations', 'finance'],
+            ])->assertCreated()
+                ->assertJsonPath('data.title', $title)
+                ->assertJsonPath('data.format', $format);
+
+            $report = Report::findOrFail($response->json('data.id'));
+
+            $this->assertSame($format, $report->format);
+            $this->assertStringStartsWith('reports/', $report->file_path);
+            $this->assertStringEndsWith('.' . $format, $report->file_path);
+            Storage::disk('local')->assertExists($report->file_path);
+
+            $path = Storage::disk('local')->path($report->file_path);
+            $contents = file_get_contents($path);
+            $this->assertIsString($contents);
+            $this->assertNotSame('', $contents);
+
+            if ($format === 'pdf') {
+                $this->assertStringStartsWith('%PDF-', $contents);
+            } elseif ($format === 'xlsx') {
+                $zip = new \ZipArchive();
+                $this->assertTrue($zip->open($path));
+                $this->assertNotFalse($zip->locateName('xl/workbook.xml'));
+                $zip->close();
+
+                $spreadsheet = \PhpOffice\PhpSpreadsheet\IOFactory::load($path);
+                $this->assertGreaterThanOrEqual(2, $spreadsheet->getSheetCount());
+                $this->assertSame('Ringkasan', $spreadsheet->getSheet(0)->getTitle());
+            } else {
+                $zip = new \ZipArchive();
+                $this->assertTrue($zip->open($path));
+                $this->assertNotFalse($zip->locateName('word/document.xml'));
+                $zip->close();
+
+                $phpWord = \PhpOffice\PhpWord\IOFactory::load($path);
+                $this->assertNotEmpty($phpWord->getSections());
+            }
+
+            $download = $this->get("/internal/reports/{$report->id}/download")->assertOk();
+            $this->assertStringContainsString(
+                "attachment; filename={$title}.{$format}",
+                (string) $download->headers->get('content-disposition')
+            );
+
+            $audit = \App\Models\AuditLog::where('action', 'generate_report')
+                ->where('module', 'reports')
+                ->where('target_id', $report->id)
+                ->firstOrFail();
+            $this->assertSame($format, $audit->new_values['format'] ?? null);
+        }
+
+        $this->assertSame($transactionsBefore, FinancialTransaction::count());
+        $this->assertDatabaseCount('reports', 3);
+    }
+
+    public function test_report_download_sanitizes_title_and_rejects_path_outside_private_storage(): void
+    {
+        Storage::fake('local');
+        $this->actingAs($this->sekretaris);
+
+        $reportId = $this->postJson('/internal/reports/generate', [
+            'title' => '../../evil',
+            'report_type' => 'organization_summary',
+            'format' => 'pdf',
+            'sources' => ['work_programs'],
+        ])->assertCreated()->json('data.id');
+
+        $download = $this->get("/internal/reports/{$reportId}/download")->assertOk();
+        $disposition = (string) $download->headers->get('content-disposition');
+        $this->assertSame('attachment; filename=evil.pdf', $disposition);
+        $this->assertStringNotContainsString('..', $disposition);
+
+        $report = Report::findOrFail($reportId);
+        $report->file_path = '../../../.env';
+        $report->save();
+
+        $this->getJson("/internal/reports/{$reportId}/download")->assertStatus(500);
+    }
 }

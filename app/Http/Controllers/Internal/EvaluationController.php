@@ -18,6 +18,8 @@ class EvaluationController extends Controller
 
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Evaluation::class);
+
         $filters = $request->validate([
             'work_program_id' => ['nullable', 'integer', 'exists:work_programs,id'],
             'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
@@ -39,6 +41,8 @@ class EvaluationController extends Controller
 
     public function store(EvaluationRequest $request): JsonResponse
     {
+        $this->authorize('create', Evaluation::class);
+
         try {
             $evaluation = $this->evaluationService->create($request->safe()->all(), $request->user());
         } catch (RuntimeException $e) {
@@ -53,6 +57,8 @@ class EvaluationController extends Controller
 
     public function show(Evaluation $evaluation): JsonResponse
     {
+        $this->authorize('view', $evaluation);
+
         return response()->json([
             'data' => $this->evaluationService->loadRelations($evaluation),
         ]);
@@ -60,6 +66,8 @@ class EvaluationController extends Controller
 
     public function update(EvaluationRequest $request, Evaluation $evaluation): JsonResponse
     {
+        $this->authorize('update', $evaluation);
+
         try {
             $evaluation = $this->evaluationService->update($evaluation, $request->safe()->all(), $request->user());
         } catch (RuntimeException $e) {
@@ -74,6 +82,8 @@ class EvaluationController extends Controller
 
     public function destroy(Request $request, Evaluation $evaluation): JsonResponse
     {
+        $this->authorize('delete', $evaluation);
+
         $this->evaluationService->delete($evaluation, $request->user());
 
         return response()->json(['message' => 'Evaluasi dihapus.']);

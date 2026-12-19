@@ -12,7 +12,7 @@ class PublicMemberResource extends JsonResource
         return [
             'id' => $this->id,
             'full_name' => $this->full_name,
-            'photo_path' => $this->photo_path,
+            'photo_url' => $this->photo_path ? route('public.members.photo', ['member' => $this->id], false) : null,
             'generation' => $this->generation,
             'division' => $this->division?->name,
             'position' => $this->position?->name,

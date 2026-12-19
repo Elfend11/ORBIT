@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Internal\ActivityController;
+use App\Http\Controllers\Internal\AdminController;
 use App\Http\Controllers\Internal\AuditLogController;
 use App\Http\Controllers\Internal\DashboardController;
 use App\Http\Controllers\Internal\DivisionController;
@@ -10,6 +11,7 @@ use App\Http\Controllers\Internal\FinanceController;
 use App\Http\Controllers\Internal\LpjDocumentController;
 use App\Http\Controllers\Internal\ReportController;
 use App\Http\Controllers\Internal\MemberController;
+use App\Http\Controllers\Internal\OrganizationProfileController;
 use App\Http\Controllers\Internal\PositionController;
 use App\Http\Controllers\Internal\PublicContentController;
 use App\Http\Controllers\Internal\TaskController;
@@ -23,8 +25,10 @@ Route::get('/', function () {
 
 Route::prefix('public')->group(function () {
     Route::get('/organization', [PublicWebsiteController::class, 'organization'])->name('public.organization');
+    Route::get('/organization/logo', [PublicWebsiteController::class, 'organizationLogo'])->name('public.organization.logo');
     Route::get('/members', [PublicWebsiteController::class, 'members'])->name('public.members');
     Route::get('/members/statistics', [PublicWebsiteController::class, 'memberStatistics'])->name('public.members.statistics');
+    Route::get('/members/{member}/photo', [PublicWebsiteController::class, 'memberPhoto'])->name('public.members.photo');
     Route::get('/activities', [PublicWebsiteController::class, 'activities'])->name('public.activities');
     Route::get('/contents', [PublicWebsiteController::class, 'contents'])->name('public.contents');
     Route::get('/contents/{slug}', [PublicWebsiteController::class, 'showContent'])->name('public.contents.show');
@@ -43,16 +47,13 @@ Route::prefix('internal')
         Route::get('/me', [AuthController::class, 'me'])->name('internal.me');
         Route::get('/dashboard/summary', [DashboardController::class, 'summary'])->name('internal.dashboard.summary');
 
-        Route::get('/operational-check', function () {
-            return response()->json(['access' => 'read-granted']);
-        })->name('internal.operational.read');
-
-        Route::post('/operational-check', function () {
-            return response()->json(['access' => 'write-granted'], 201);
-        })->middleware('role:sekretaris')->name('internal.operational.write');
-
         Route::get('/audit-logs', [AuditLogController::class, 'index'])->name('internal.audit-logs.index');
         Route::get('/audit-logs/{auditLog}', [AuditLogController::class, 'show'])->name('internal.audit-logs.show');
+
+        Route::get('/admins', [AdminController::class, 'index'])->name('internal.admins.index');
+        Route::get('/admins/{admin}', [AdminController::class, 'show'])->name('internal.admins.show');
+        // Ketua may deactivate Sekretaris; Sekretaris may deactivate other admins.
+        Route::post('/admins/{admin}/deactivate', [AdminController::class, 'deactivate'])->name('internal.admins.deactivate');
 
         // Read-only endpoints (Ketua & Sekretaris)
         Route::get('/divisions', [DivisionController::class, 'index']);
@@ -66,6 +67,7 @@ Route::prefix('internal')
         Route::get('/lpj-documents', [LpjDocumentController::class, 'index']);
         Route::get('/lpj-documents/{lpjDocument}', [LpjDocumentController::class, 'show']);
         Route::get('/lpj-documents/{lpjDocument}/download', [LpjDocumentController::class, 'download']);
+        Route::get('/organization-profile', [OrganizationProfileController::class, 'show']);
 
         Route::get('/finance/categories', [FinanceController::class, 'categories']);
         Route::get('/finance/transactions', [FinanceController::class, 'transactions']);
@@ -83,6 +85,10 @@ Route::prefix('internal')
 
         // Write endpoints (Sekretaris only)
         Route::middleware('role:sekretaris')->group(function () {
+            Route::post('/admins', [AdminController::class, 'store'])->name('internal.admins.store');
+            Route::put('/admins/{admin}', [AdminController::class, 'update'])->name('internal.admins.update');
+            Route::post('/admins/{admin}/activate', [AdminController::class, 'activate'])->name('internal.admins.activate');
+
             Route::post('/divisions', [DivisionController::class, 'store']);
             Route::put('/divisions/{division}', [DivisionController::class, 'update']);
             Route::delete('/divisions/{division}', [DivisionController::class, 'destroy']);
@@ -93,6 +99,7 @@ Route::prefix('internal')
 
             Route::post('/members', [MemberController::class, 'store']);
             Route::put('/members/{member}', [MemberController::class, 'update']);
+            Route::post('/members/{member}/photo', [MemberController::class, 'uploadPhoto']);
             Route::delete('/members/{member}', [MemberController::class, 'destroy']);
 
             Route::post('/work-programs', [WorkProgramController::class, 'store']);
@@ -102,6 +109,7 @@ Route::prefix('internal')
 
             Route::post('/work-programs/{workProgram}/tasks', [TaskController::class, 'store']);
             Route::put('/tasks/{task}', [TaskController::class, 'update']);
+            Route::post('/tasks/{task}/verify', [TaskController::class, 'verify']);
             Route::delete('/tasks/{task}', [TaskController::class, 'destroy']);
 
             Route::post('/activities', [ActivityController::class, 'store']);
@@ -112,6 +120,12 @@ Route::prefix('internal')
             Route::post('/lpj-documents/{lpjDocument}/extract', [LpjDocumentController::class, 'extract']);
             Route::put('/lpj-documents/{lpjDocument}/extraction', [LpjDocumentController::class, 'updateExtraction']);
             Route::post('/lpj-documents/{lpjDocument}/verify', [LpjDocumentController::class, 'verify']);
+            Route::post('/lpj-documents/{lpjDocument}/reject', [LpjDocumentController::class, 'reject']);
+            Route::post('/lpj-documents/{lpjDocument}/reupload', [LpjDocumentController::class, 'reupload']);
+            Route::post('/lpj-documents/{lpjDocument}/revise', [LpjDocumentController::class, 'revise']);
+            Route::put('/organization-profile', [OrganizationProfileController::class, 'saveDraft']);
+            Route::post('/organization-profile/logo', [OrganizationProfileController::class, 'uploadLogo']);
+            Route::post('/organization-profile/publish', [OrganizationProfileController::class, 'publish']);
 
             Route::post('/finance/categories', [FinanceController::class, 'storeCategory']);
             Route::put('/finance/categories/{financialCategory}', [FinanceController::class, 'updateCategory']);

@@ -10,6 +10,7 @@ class Report extends Model
     protected $fillable = [
         'title',
         'report_type',
+        'format',
         'file_path',
         'parameters',
         'generated_by',

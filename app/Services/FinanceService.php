@@ -12,7 +12,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use RuntimeException;
 
 class FinanceService
@@ -55,6 +54,10 @@ class FinanceService
     public function updateCategory(FinancialCategory $category, array $data, Admin $admin): FinancialCategory
     {
         return DB::transaction(function () use ($category, $data, $admin) {
+            if (isset($data['type']) && $data['type'] !== $category->type && $category->transactions()->exists()) {
+                throw new RuntimeException('Tipe kategori tidak dapat diubah karena sudah digunakan oleh transaksi yang ada.');
+            }
+
             $old = $category->toArray();
             $category->update($data);
 
@@ -184,8 +187,7 @@ class FinanceService
     public function storeAttachment(FinancialTransaction $transaction, UploadedFile $file, Admin $admin): FinancialAttachment
     {
         $extension = strtolower($file->getClientOriginalExtension());
-        $storedName = Str::uuid()->toString() . '.' . $extension;
-        $path = $file->storeAs('finance/' . now()->format('Y/m'), $storedName, 'local');
+        $path = PrivateFile::storeUploadedFile($file, 'finance', $extension);
 
         try {
             return DB::transaction(function () use ($transaction, $file, $admin, $path) {

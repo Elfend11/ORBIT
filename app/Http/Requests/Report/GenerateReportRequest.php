@@ -18,6 +18,7 @@ class GenerateReportRequest extends FormRequest
         return [
             'title' => ['required', 'string', 'max:200'],
             'report_type' => ['required', 'string', 'max:50'],
+            'format' => ['nullable', 'string', Rule::in(['json', 'pdf', 'xlsx', 'docx'])],
             'sources' => ['nullable', 'array', 'min:1'],
             'sources.*' => ['string', Rule::in(ReportService::SOURCES)],
             'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],

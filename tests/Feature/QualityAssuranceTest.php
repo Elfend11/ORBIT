@@ -69,7 +69,6 @@ class QualityAssuranceTest extends TestCase
     private function writeEndpoints(): array
     {
         return [
-            ['post', '/internal/operational-check'],
             ['post', '/internal/divisions'],
             ['put', '/internal/divisions/999999'],
             ['delete', '/internal/divisions/999999'],
@@ -121,7 +120,6 @@ class QualityAssuranceTest extends TestCase
         return [
             '/internal/me',
             '/internal/dashboard/summary',
-            '/internal/operational-check',
             '/internal/audit-logs',
             '/internal/divisions',
             '/internal/positions',
@@ -351,7 +349,14 @@ class QualityAssuranceTest extends TestCase
             'verified_by' => null,
         ]);
 
-        $this->putJson("/internal/tasks/{$task->id}", ['status' => 'Selesai'])->assertOk();
+        $this->putJson("/internal/tasks/{$task->id}", ['status' => 'Selesai'])
+            ->assertStatus(422)->assertJsonValidationErrors(['status']);
+
+        $this->putJson("/internal/tasks/{$task->id}", ['status' => 'Menunggu Verifikasi'])
+            ->assertOk()->assertJsonPath('data.status', 'Menunggu Verifikasi');
+
+        $this->postJson("/internal/tasks/{$task->id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'Selesai');
 
         $updated = $task->fresh();
         $this->assertNotNull($updated->verified_at);

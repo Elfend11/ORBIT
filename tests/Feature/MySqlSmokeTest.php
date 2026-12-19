@@ -152,8 +152,13 @@ class MySqlSmokeTest extends TestCase
         $this->deleteJson("/internal/divisions/{$divisionId}")->assertOk();
         $this->deleteJson("/internal/positions/{$positionId}")->assertOk();
 
+        $programDivisionId = $this->postJson('/internal/divisions', [
+            'name' => 'M12 Smoke Program Division ' . $this->uniqueSuffix,
+        ])->assertCreated()->json('data.id');
+
         $programId = $this->postJson('/internal/work-programs', [
             'title' => 'M12 Smoke Program ' . $this->uniqueSuffix,
+            'division_id' => $programDivisionId,
             'period_year' => 2026,
         ])->assertCreated()->json('data.id');
         $taskId = $this->postJson("/internal/work-programs/{$programId}/tasks", [
@@ -176,7 +181,9 @@ class MySqlSmokeTest extends TestCase
         }
         $this->assertTrue($invalidForeignKeyRejected, 'The task foreign key must reject a missing work program.');
 
-        $this->putJson("/internal/tasks/{$taskId}", ['status' => 'Selesai'])
+        $this->putJson("/internal/tasks/{$taskId}", ['status' => 'Menunggu Verifikasi'])
+            ->assertOk()->assertJsonPath('data.status', 'Menunggu Verifikasi');
+        $this->postJson("/internal/tasks/{$taskId}/verify")
             ->assertOk()->assertJsonPath('data.status', 'Selesai');
         $this->postJson("/internal/work-programs/{$programId}/adjust-progress", [
             'adjusted_progress_value' => 75,

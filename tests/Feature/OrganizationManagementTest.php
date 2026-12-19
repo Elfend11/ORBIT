@@ -188,8 +188,12 @@ class OrganizationManagementTest extends TestCase
         $this->deleteJson("/internal/divisions/{$divisionId}")->assertOk();
         $this->deleteJson("/internal/positions/{$positionId}")->assertOk();
 
+        $programDivisionId = $this->postJson('/internal/divisions', ['name' => 'Divisi Program CRUD'])
+            ->assertCreated()->json('data.id');
+
         $programId = $this->postJson('/internal/work-programs', [
             'title' => 'Program CRUD',
+            'division_id' => $programDivisionId,
             'period_year' => 2026,
         ])->assertCreated()->json('data.id');
         $this->putJson("/internal/work-programs/{$programId}", ['title' => 'Program CRUD Revisi'])
@@ -200,11 +204,16 @@ class OrganizationManagementTest extends TestCase
 
         $taskProgramId = $this->postJson('/internal/work-programs', [
             'title' => 'Program Tugas CRUD',
+            'division_id' => $programDivisionId,
             'period_year' => 2026,
         ])->assertCreated()->json('data.id');
         $this->postJson("/internal/work-programs/{$taskProgramId}/tasks", [
             'title' => 'Tugas CRUD',
             'status' => 'Done',
+        ])->assertStatus(422)->assertJsonValidationErrors(['status']);
+        $this->postJson("/internal/work-programs/{$taskProgramId}/tasks", [
+            'title' => 'Tugas Langsung Selesai',
+            'status' => 'Selesai',
         ])->assertStatus(422)->assertJsonValidationErrors(['status']);
         $taskId = $this->postJson("/internal/work-programs/{$taskProgramId}/tasks", [
             'title' => 'Tugas CRUD',
@@ -212,7 +221,17 @@ class OrganizationManagementTest extends TestCase
         ])->assertCreated()->json('data.id');
         $this->putJson("/internal/tasks/{$taskId}", [
             'status' => 'Selesai',
-        ])->assertOk()->assertJsonPath('data.status', 'Selesai');
+        ])->assertStatus(422)->assertJsonValidationErrors(['status']);
+        $this->putJson("/internal/tasks/{$taskId}", [
+            'status' => 'Menunggu Verifikasi',
+        ])->assertOk()->assertJsonPath('data.status', 'Menunggu Verifikasi');
+        $this->postJson("/internal/tasks/{$taskId}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'Selesai');
+        $this->assertDatabaseHas('tasks', [
+            'id' => $taskId,
+            'status' => 'Selesai',
+            'verified_by' => $this->sekretaris->id,
+        ]);
         $this->assertDatabaseHas('work_programs', ['id' => $taskProgramId, 'auto_progress' => 100]);
         $this->deleteJson("/internal/tasks/{$taskId}")->assertOk();
         $this->assertDatabaseHas('work_programs', ['id' => $taskProgramId, 'auto_progress' => 0]);
@@ -245,8 +264,13 @@ class OrganizationManagementTest extends TestCase
             'generation' => 2025,
         ])->assertCreated()->json('data.id');
 
+        $divisionId = $this->postJson('/internal/divisions', [
+            'name' => 'Divisi Pelatihan',
+        ])->assertCreated()->json('data.id');
+
         $prokerId = $this->postJson('/internal/work-programs', [
             'title' => 'Pelatihan Laravel',
+            'division_id' => $divisionId,
             'period_year' => 2026,
         ])->assertCreated()->json('data.id');
 
@@ -256,17 +280,23 @@ class OrganizationManagementTest extends TestCase
             'member_ids' => [$memberId],
         ])->assertCreated()->json('data.id');
 
-        $this->postJson("/internal/work-programs/{$prokerId}/tasks", [
+        $task2Id = $this->postJson("/internal/work-programs/{$prokerId}/tasks", [
             'title' => 'Booking Ruangan',
-            'status' => 'Selesai',
-        ])->assertCreated();
+            'status' => 'Menunggu Verifikasi',
+        ])->assertCreated()->json('data.id');
+
+        $this->postJson("/internal/tasks/{$task2Id}/verify")
+            ->assertOk()->assertJsonPath('data.status', 'Selesai');
 
         $this->getJson("/internal/work-programs/{$prokerId}")
             ->assertOk()
             ->assertJsonPath('data.auto_progress', '50.00')
             ->assertJsonPath('data.final_progress', '50.00');
 
-        $this->putJson("/internal/tasks/{$task1Id}", ['status' => 'Selesai'])->assertOk();
+        $this->putJson("/internal/tasks/{$task1Id}", ['status' => 'Selesai'])
+            ->assertStatus(422)->assertJsonValidationErrors(['status']);
+        $this->putJson("/internal/tasks/{$task1Id}", ['status' => 'Menunggu Verifikasi'])->assertOk();
+        $this->postJson("/internal/tasks/{$task1Id}/verify")->assertOk();
 
         $this->getJson("/internal/work-programs/{$prokerId}")
             ->assertOk()

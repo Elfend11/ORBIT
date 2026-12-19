@@ -23,6 +23,8 @@ class PublicWebsiteTest extends TestCase
             'tagline' => 'Organize. Collaborate. Monitor.',
             'vision' => 'Visi',
             'mission' => 'Misi',
+            'is_published' => true,
+            'published_at' => now(),
         ]);
 
         Division::create(['name' => 'IT', 'description' => 'Divisi IT']);

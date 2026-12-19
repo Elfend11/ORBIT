@@ -95,8 +95,8 @@ class AuthAndRbacTest extends TestCase
     public function test_guest_cannot_access_internal_endpoints(): void
     {
         $this->getJson('/internal/me')->assertUnauthorized();
-        $this->getJson('/internal/operational-check')->assertUnauthorized();
-        $this->postJson('/internal/operational-check')->assertUnauthorized();
+        $this->getJson('/internal/divisions')->assertUnauthorized();
+        $this->postJson('/internal/divisions')->assertUnauthorized();
         $this->getJson('/internal/audit-logs')->assertUnauthorized();
     }
 
@@ -105,17 +105,17 @@ class AuthAndRbacTest extends TestCase
         $this->actingAs($this->ketua);
 
         $this->getJson('/internal/me')->assertOk()->assertJsonPath('admin.role', 'ketua');
-        $this->getJson('/internal/operational-check')->assertOk();
+        $this->getJson('/internal/divisions')->assertOk();
         $this->getJson('/internal/audit-logs')->assertOk();
-        $this->postJson('/internal/operational-check')->assertForbidden();
+        $this->postJson('/internal/divisions', ['name' => 'Divisi Ketua'])->assertForbidden();
     }
 
     public function test_sekretaris_can_read_and_write_operational_data(): void
     {
         $this->actingAs($this->sekretaris);
 
-        $this->getJson('/internal/operational-check')->assertOk();
-        $this->postJson('/internal/operational-check')->assertCreated();
+        $this->getJson('/internal/divisions')->assertOk();
+        $this->postJson('/internal/divisions', ['name' => 'Divisi Sekretaris'])->assertCreated();
         $this->getJson('/internal/audit-logs')->assertOk();
     }
 

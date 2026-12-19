@@ -15,7 +15,7 @@ class PublicOrganizationResource extends JsonResource
             'description' => $this->description,
             'vision' => $this->vision,
             'mission' => $this->mission,
-            'logo_path' => $this->logo_path,
+            'logo_url' => $this->logo_path ? route('public.organization.logo', [], false) : null,
             'email' => $this->email,
             'phone' => $this->phone,
             'address' => $this->address,

@@ -17,11 +17,34 @@ class OrganizationProfile extends Model
         'email',
         'phone',
         'address',
+        'draft_payload',
+        'draft_logo_path',
+        'is_published',
+        'published_at',
+        'published_by',
         'updated_by',
     ];
+
+    protected $hidden = [
+        'draft_payload',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'draft_payload' => 'array',
+            'is_published' => 'boolean',
+            'published_at' => 'datetime',
+        ];
+    }
 
     public function updater(): BelongsTo
     {
         return $this->belongsTo(Admin::class, 'updated_by');
+    }
+
+    public function publisher(): BelongsTo
+    {
+        return $this->belongsTo(Admin::class, 'published_by');
     }
 }

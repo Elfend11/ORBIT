@@ -13,16 +13,19 @@ use App\Models\Member;
 use App\Models\OrganizationProfile;
 use App\Models\Position;
 use App\Models\PublicContent;
+use App\Support\PrivateFile;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PublicWebsiteController extends Controller
 {
     public function organization(): JsonResponse
     {
-        $profile = OrganizationProfile::first();
+        $profile = OrganizationProfile::where('is_published', true)->first();
         $divisions = Division::select('id', 'name', 'description')->orderBy('name')->get();
         $positions = Position::select('id', 'name', 'level', 'description')->orderBy('level')->get();
 
@@ -31,6 +34,54 @@ class PublicWebsiteController extends Controller
             'divisions' => $divisions,
             'positions' => $positions,
         ]);
+    }
+
+    public function organizationLogo(): BinaryFileResponse
+    {
+        $profile = OrganizationProfile::where('is_published', true)
+            ->whereNotNull('logo_path')
+            ->first();
+
+        if (! $profile) {
+            abort(404);
+        }
+
+        try {
+            $path = PrivateFile::path($profile->logo_path);
+        } catch (RuntimeException) {
+            abort(404);
+        }
+
+        if (! is_file($path)) {
+            abort(404);
+        }
+
+        return response()->file($path);
+    }
+
+    public function memberPhoto(Member $member): BinaryFileResponse
+    {
+        $eligible = Member::query()
+            ->whereKey($member->id)
+            ->where('status', 'active')
+            ->whereHas('publication', fn ($q) => $q->where('is_published', true))
+            ->first();
+
+        if (! $eligible || ! $eligible->photo_path) {
+            abort(404);
+        }
+
+        try {
+            $path = PrivateFile::path($eligible->photo_path);
+        } catch (RuntimeException) {
+            abort(404);
+        }
+
+        if (! is_file($path)) {
+            abort(404);
+        }
+
+        return response()->file($path);
     }
 
     public function members(Request $request): AnonymousResourceCollection

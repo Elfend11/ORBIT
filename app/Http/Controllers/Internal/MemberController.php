@@ -3,21 +3,27 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Internal\UploadMemberPhotoRequest;
 use App\Models\Member;
 use App\Models\MemberPublication;
 use App\Services\AuditLogService;
+use App\Services\MediaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 
 class MemberController extends Controller
 {
-    public function __construct(private readonly AuditLogService $auditLogService)
-    {
+    public function __construct(
+        private readonly AuditLogService $auditLogService,
+        private readonly MediaService $mediaService
+    ) {
     }
 
     public function index(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', Member::class);
+
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
@@ -35,6 +41,8 @@ class MemberController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', Member::class);
+
         $validated = $request->validate([
             'nim' => ['required', 'string', 'max:50', 'unique:members,nim'],
             'full_name' => ['required', 'string', 'max:150'],
@@ -69,11 +77,15 @@ class MemberController extends Controller
 
     public function show(Member $member): JsonResponse
     {
+        $this->authorize('view', $member);
+
         return response()->json(['data' => $member->load(['division', 'position', 'publication'])]);
     }
 
     public function update(Request $request, Member $member): JsonResponse
     {
+        $this->authorize('update', $member);
+
         $validated = $request->validate([
             'nim' => ['sometimes', 'string', 'max:50', 'unique:members,nim,'.$member->id],
             'full_name' => ['sometimes', 'string', 'max:150'],
@@ -104,7 +116,7 @@ class MemberController extends Controller
                 $pub->save();
             }
 
-            $this->auditLogService->record($request->user(), 'update', 'members', $member->id, $old, $member->toArray());
+            $this->auditLogService->record($request->user(), 'update', 'members', $member->id, $old, $member->fresh()->toArray());
 
             return $member->load(['division', 'position', 'publication']);
         });
@@ -112,8 +124,22 @@ class MemberController extends Controller
         return response()->json(['data' => $member]);
     }
 
+    public function uploadPhoto(UploadMemberPhotoRequest $request, Member $member): JsonResponse
+    {
+        $this->authorize('update', $member);
+
+        $member = $this->mediaService->uploadMemberPhoto($member, $request->file('photo'), $request->user());
+
+        return response()->json([
+            'message' => 'Foto anggota berhasil diunggah.',
+            'data' => $member,
+        ]);
+    }
+
     public function destroy(Request $request, Member $member): JsonResponse
     {
+        $this->authorize('delete', $member);
+
         if ($member->tasks()->exists() || $member->activities()->exists()) {
             return response()->json(['message' => 'Anggota tidak dapat dihapus karena masih memiliki penugasan atau kegiatan.'], 422);
         }

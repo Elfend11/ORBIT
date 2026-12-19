@@ -285,6 +285,7 @@ class LpjManagementTest extends TestCase
 
         $docId = $this->uploadDocx()->assertCreated()->json('data.id');
         $this->postJson("/internal/lpj-documents/{$docId}/extract")->assertOk();
+        $this->putJson("/internal/lpj-documents/{$docId}/extraction", ['activity_title' => 'Reviewed Title'])->assertOk();
         $this->postJson("/internal/lpj-documents/{$docId}/verify")->assertOk();
 
         // No financial transactions created automatically by LPJ flow

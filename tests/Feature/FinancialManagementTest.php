@@ -482,4 +482,33 @@ class FinancialManagementTest extends TestCase
 
         return $content === false ? '' : $content;
     }
+
+    public function test_cannot_change_category_type_when_used_by_transactions(): void
+    {
+        $this->actingAs($this->sekretaris);
+
+        $category = FinancialCategory::create([
+            'name' => 'Iuran Anggota',
+            'type' => 'income',
+        ]);
+
+        FinancialTransaction::create([
+            'category_id' => $category->id,
+            'type' => 'income',
+            'amount' => 100000,
+            'transaction_date' => '2026-06-01',
+            'description' => 'Iuran Juni',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $this->putJson("/internal/finance/categories/{$category->id}", [
+            'name' => 'Iuran Anggota',
+            'type' => 'expense',
+        ])->assertUnprocessable();
+
+        $this->assertDatabaseHas('financial_categories', [
+            'id' => $category->id,
+            'type' => 'income',
+        ]);
+    }
 }

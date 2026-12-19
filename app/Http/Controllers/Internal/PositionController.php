@@ -17,11 +17,15 @@ class PositionController extends Controller
 
     public function index(): JsonResponse
     {
+        $this->authorize('viewAny', Position::class);
+
         return response()->json(['data' => Position::orderBy('level')->get()]);
     }
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', Position::class);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100', 'unique:positions,name'],
             'level' => ['nullable', 'integer', 'min:0'],
@@ -40,6 +44,8 @@ class PositionController extends Controller
 
     public function update(Request $request, Position $position): JsonResponse
     {
+        $this->authorize('update', $position);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:100', 'unique:positions,name,'.$position->id],
             'level' => ['nullable', 'integer', 'min:0'],
@@ -59,6 +65,8 @@ class PositionController extends Controller
 
     public function destroy(Request $request, Position $position): JsonResponse
     {
+        $this->authorize('delete', $position);
+
         if ($position->members()->exists()) {
             return response()->json(['message' => 'Jabatan tidak dapat dihapus karena masih digunakan anggota.'], 422);
         }

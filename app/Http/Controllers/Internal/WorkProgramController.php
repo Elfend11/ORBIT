@@ -20,7 +20,10 @@ class WorkProgramController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $programs = WorkProgram::withCount('tasks')
+        $this->authorize('viewAny', WorkProgram::class);
+
+        $programs = WorkProgram::with('division:id,name')
+            ->withCount('tasks')
             ->orderByDesc('period_year')
             ->paginate($request->integer('per_page', 15));
 
@@ -29,9 +32,14 @@ class WorkProgramController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->authorize('create', WorkProgram::class);
+
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:200'],
             'description' => ['nullable', 'string'],
+            'objective' => ['nullable', 'string'],
+            'target' => ['nullable', 'string'],
+            'division_id' => ['required', 'integer', 'exists:divisions,id'],
             'period_year' => ['required', 'integer', 'min:2000', 'max:2100'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
@@ -54,16 +62,23 @@ class WorkProgramController extends Controller
 
     public function show(WorkProgram $workProgram): JsonResponse
     {
+        $this->authorize('view', $workProgram);
+
         return response()->json([
-            'data' => $workProgram->load(['tasks.members:id,full_name', 'progressAdjustments']),
+            'data' => $workProgram->load(['division:id,name', 'tasks.members:id,full_name', 'progressAdjustments']),
         ]);
     }
 
     public function update(Request $request, WorkProgram $workProgram): JsonResponse
     {
+        $this->authorize('update', $workProgram);
+
         $validated = $request->validate([
             'title' => ['sometimes', 'string', 'max:200'],
             'description' => ['nullable', 'string'],
+            'objective' => ['nullable', 'string'],
+            'target' => ['nullable', 'string'],
+            'division_id' => ['sometimes', 'integer', 'exists:divisions,id'],
             'period_year' => ['sometimes', 'integer', 'min:2000', 'max:2100'],
             'start_date' => ['nullable', 'date'],
             'end_date' => ['nullable', 'date', 'after_or_equal:start_date'],
@@ -83,6 +98,8 @@ class WorkProgramController extends Controller
 
     public function destroy(Request $request, WorkProgram $workProgram): JsonResponse
     {
+        $this->authorize('delete', $workProgram);
+
         if ($workProgram->tasks()->exists() || $workProgram->progressAdjustments()->exists()
             || $workProgram->activities()->exists() || $workProgram->evaluations()->exists()) {
             return response()->json([
@@ -101,6 +118,8 @@ class WorkProgramController extends Controller
 
     public function adjustProgress(Request $request, WorkProgram $workProgram): JsonResponse
     {
+        $this->authorize('update', $workProgram);
+
         $validated = $request->validate([
             'adjusted_progress_value' => ['required', 'numeric', 'min:0', 'max:100'],
             'reason' => ['required', 'string', 'min:5'],

@@ -24,6 +24,8 @@ class FinanceController extends Controller
 
     public function categories(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', FinancialCategory::class);
+
         $filters = $request->validate([
             'type' => ['nullable', 'in:income,expense'],
             'search' => ['nullable', 'string', 'max:100'],
@@ -39,6 +41,8 @@ class FinanceController extends Controller
 
     public function storeCategory(CategoryRequest $request): JsonResponse
     {
+        $this->authorize('create', FinancialCategory::class);
+
         $category = $this->financeService->createCategory(
             $request->safe()->only(['name', 'type', 'description']),
             $request->user()
@@ -49,17 +53,25 @@ class FinanceController extends Controller
 
     public function updateCategory(CategoryRequest $request, FinancialCategory $financialCategory): JsonResponse
     {
-        $category = $this->financeService->updateCategory(
-            $financialCategory,
-            $request->safe()->only(['name', 'type', 'description']),
-            $request->user()
-        );
+        $this->authorize('update', $financialCategory);
+
+        try {
+            $category = $this->financeService->updateCategory(
+                $financialCategory,
+                $request->safe()->only(['name', 'type', 'description']),
+                $request->user()
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json(['data' => $category]);
     }
 
     public function destroyCategory(Request $request, FinancialCategory $financialCategory): JsonResponse
     {
+        $this->authorize('delete', $financialCategory);
+
         try {
             $this->financeService->deleteCategory($financialCategory, $request->user());
         } catch (RuntimeException $e) {
@@ -71,6 +83,8 @@ class FinanceController extends Controller
 
     public function transactions(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', FinancialTransaction::class);
+
         $filters = $request->validate([
             'type' => ['nullable', 'in:income,expense'],
             'category_id' => ['nullable', 'integer', 'exists:financial_categories,id'],
@@ -86,6 +100,8 @@ class FinanceController extends Controller
 
     public function storeTransaction(TransactionRequest $request): JsonResponse
     {
+        $this->authorize('create', FinancialTransaction::class);
+
         $transaction = $this->financeService->createTransaction($request->safe()->all(), $request->user());
 
         return response()->json([
@@ -96,6 +112,8 @@ class FinanceController extends Controller
 
     public function showTransaction(FinancialTransaction $financialTransaction): JsonResponse
     {
+        $this->authorize('view', $financialTransaction);
+
         return response()->json([
             'data' => $financialTransaction->load(['category:id,name,type', 'activity:id,title', 'creator:id,name', 'attachments']),
         ]);
@@ -103,6 +121,8 @@ class FinanceController extends Controller
 
     public function updateTransaction(TransactionRequest $request, FinancialTransaction $financialTransaction): JsonResponse
     {
+        $this->authorize('update', $financialTransaction);
+
         $transaction = $this->financeService->updateTransaction(
             $financialTransaction,
             $request->safe()->all(),
@@ -117,6 +137,8 @@ class FinanceController extends Controller
 
     public function destroyTransaction(Request $request, FinancialTransaction $financialTransaction): JsonResponse
     {
+        $this->authorize('delete', $financialTransaction);
+
         $this->financeService->deleteTransaction($financialTransaction, $request->user());
 
         return response()->json(['message' => 'Transaksi keuangan dihapus.']);
@@ -124,6 +146,8 @@ class FinanceController extends Controller
 
     public function storeAttachment(AttachmentRequest $request, FinancialTransaction $financialTransaction): JsonResponse
     {
+        $this->authorize('create', FinancialAttachment::class);
+
         $attachment = $this->financeService->storeAttachment(
             $financialTransaction,
             $request->file('attachment'),
@@ -138,6 +162,8 @@ class FinanceController extends Controller
 
     public function downloadAttachment(FinancialAttachment $financialAttachment): BinaryFileResponse
     {
+        $this->authorize('view', $financialAttachment);
+
         $path = $this->financeService->attachmentDownloadPath($financialAttachment);
 
         return response()->download($path, PrivateFile::downloadName($financialAttachment->original_filename, 'lampiran'));
@@ -145,6 +171,8 @@ class FinanceController extends Controller
 
     public function destroyAttachment(Request $request, FinancialAttachment $financialAttachment): JsonResponse
     {
+        $this->authorize('delete', $financialAttachment);
+
         $this->financeService->deleteAttachment($financialAttachment, $request->user());
 
         return response()->json(['message' => 'Lampiran bukti transaksi dihapus.']);
@@ -152,6 +180,8 @@ class FinanceController extends Controller
 
     public function summary(Request $request): JsonResponse
     {
+        $this->authorize('viewAny', FinancialTransaction::class);
+
         $filters = $request->validate([
             'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
             'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
