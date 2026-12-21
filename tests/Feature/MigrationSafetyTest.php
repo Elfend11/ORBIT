@@ -83,6 +83,33 @@ class MigrationSafetyTest extends TestCase
         ]);
     }
 
+    public function test_h01_rollback_rejects_reviewed_metadata_preserved_on_verified_lpj(): void
+    {
+        $document = $this->createLpj([
+            'verification_status' => 'verified',
+            'reviewed_at' => now(),
+            'reviewed_by' => $this->admin->id,
+        ]);
+
+        $migration = $this->migration('2026_12_19_000002_enhance_lpj_state_machine_and_revisions.php');
+
+        try {
+            $migration->down();
+            $this->fail('Rollback must be rejected while reviewed metadata exists.');
+        } catch (RuntimeException $exception) {
+            $this->assertStringContainsString('reviewed', $exception->getMessage());
+            $this->assertStringContainsString('dibatalkan', $exception->getMessage());
+        }
+
+        $this->assertTrue(Schema::hasColumn('lpj_documents', 'reviewed_at'));
+        $this->assertTrue(Schema::hasColumn('lpj_documents', 'reviewed_by'));
+        $this->assertDatabaseHas('lpj_documents', [
+            'id' => $document->id,
+            'verification_status' => 'verified',
+            'reviewed_by' => $this->admin->id,
+        ]);
+    }
+
     public function test_h01_rollback_rejects_revision_chain_rows_before_destructive_changes(): void
     {
         $parent = $this->createLpj(['verification_status' => 'verified']);
@@ -259,6 +286,73 @@ class MigrationSafetyTest extends TestCase
         $this->assertTrue(Schema::hasColumn('organization_profiles', 'draft_payload'));
         $this->assertTrue(Schema::hasColumn('organization_profiles', 'published_by'));
         $this->assertDatabaseHas('organization_profiles', ['name' => 'ORBIT Draft']);
+    }
+
+    public function test_m05_lpj_trigger_migration_recovers_from_partial_state_and_is_idempotent(): void
+    {
+        $migration = $this->migration('2026_12_19_000007_add_lpj_immutability_triggers.php');
+
+        // Simulate a partial state where one stale trigger exists and the others are missing.
+        DB::unprepared('DROP TRIGGER IF EXISTS lpj_documents_prevent_verified_update');
+        DB::unprepared(
+            'CREATE TRIGGER lpj_documents_prevent_verified_update BEFORE UPDATE ON lpj_documents BEGIN '
+            . "SELECT RAISE(ABORT, 'stale partial trigger'); END"
+        );
+
+        $verified = $this->createLpj(['verification_status' => 'verified']);
+        $draft = $this->createLpj(['original_filename' => 'draft.pdf']);
+
+        $migration->up();
+        $migration->up();
+
+        $expectedTriggers = [
+            'lpj_document_versions_prevent_delete',
+            'lpj_document_versions_prevent_update',
+            'lpj_documents_prevent_verified_delete',
+            'lpj_documents_prevent_verified_update',
+        ];
+
+        $this->assertSame(
+            $expectedTriggers,
+            DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->whereIn('name', $expectedTriggers)
+                ->orderBy('name')
+                ->pluck('name')
+                ->all()
+        );
+
+        try {
+            DB::table('lpj_documents')->where('id', $verified->id)->update(['original_filename' => 'ubah.pdf']);
+            $this->fail('Rerun trigger migration must keep verified-document immutability active.');
+        } catch (QueryException $exception) {
+            $this->assertStringContainsString('immutable', $exception->getMessage());
+            $this->assertStringNotContainsString('stale partial trigger', $exception->getMessage());
+        }
+
+        DB::table('lpj_documents')->where('id', $draft->id)->update(['original_filename' => 'draft-ubah.pdf']);
+        $this->assertDatabaseHas('lpj_documents', [
+            'id' => $draft->id,
+            'original_filename' => 'draft-ubah.pdf',
+        ]);
+
+        $migration->down();
+        $this->assertSame(
+            0,
+            DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->whereIn('name', $expectedTriggers)
+                ->count()
+        );
+
+        $migration->up();
+        $this->assertSame(
+            4,
+            DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->whereIn('name', $expectedTriggers)
+                ->count()
+        );
     }
 
     public function test_m05_audit_trigger_migration_recovers_from_partial_state_and_is_idempotent(): void

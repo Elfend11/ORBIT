@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Evaluation\EvaluationFilterRequest;
 use App\Http\Requests\Evaluation\EvaluationRequest;
 use App\Models\Evaluation;
 use App\Services\EvaluationService;
@@ -16,18 +17,11 @@ class EvaluationController extends Controller
     {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(EvaluationFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', Evaluation::class);
 
-        $filters = $request->validate([
-            'work_program_id' => ['nullable', 'integer', 'exists:work_programs,id'],
-            'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
-            'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
-            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
-            'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
+        $filters = $request->validated();
 
         return response()->json($this->evaluationService->list([
             'work_program_id' => $filters['work_program_id'] ?? null,

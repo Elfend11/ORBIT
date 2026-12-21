@@ -2,10 +2,13 @@
 
 namespace App\Services;
 
+use DateTimeInterface;
 use Dompdf\Dompdf;
 use Dompdf\Options;
 use InvalidArgumentException;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PhpOffice\PhpWord\IOFactory;
 use PhpOffice\PhpWord\PhpWord;
@@ -59,17 +62,17 @@ class ReportExportService
         ];
 
         foreach ($summaryRows as $rowIndex => $row) {
-            $summarySheet->setCellValue('A' . ($rowIndex + 1), $row[0]);
-            $summarySheet->setCellValue('B' . ($rowIndex + 1), $row[1]);
+            $this->writeCell($summarySheet, 'A' . ($rowIndex + 1), $row[0]);
+            $this->writeCell($summarySheet, 'B' . ($rowIndex + 1), $row[1]);
         }
 
         $rowIndex = count($summaryRows) + 2;
-        $summarySheet->setCellValue('A' . $rowIndex, 'Ringkasan Sumber');
-        $summarySheet->setCellValue('B' . $rowIndex, 'Nilai');
+        $this->writeCell($summarySheet, 'A' . $rowIndex, 'Ringkasan Sumber');
+        $this->writeCell($summarySheet, 'B' . $rowIndex, 'Nilai');
         foreach (($payload['summary'] ?? []) as $source => $summary) {
             $rowIndex++;
-            $summarySheet->setCellValue('A' . $rowIndex, (string) $source);
-            $summarySheet->setCellValue('B' . $rowIndex, $this->stringify($summary));
+            $this->writeCell($summarySheet, 'A' . $rowIndex, (string) $source);
+            $this->writeCell($summarySheet, 'B' . $rowIndex, $this->stringify($summary));
         }
 
         foreach (($payload['data'] ?? []) as $source => $data) {
@@ -79,34 +82,35 @@ class ReportExportService
             if ($this->isListOfArrays($data)) {
                 $headers = $this->collectHeaders($data);
                 if ($headers === []) {
-                    $sheet->setCellValue('A1', 'Tidak ada data');
+                    $this->writeCell($sheet, 'A1', 'Tidak ada data');
                     continue;
                 }
 
                 foreach ($headers as $colIndex => $header) {
-                    $sheet->setCellValue([$colIndex + 1, 1], (string) $header);
+                    $this->writeCell($sheet, [$colIndex + 1, 1], (string) $header);
                 }
 
                 foreach ($data as $rowOffset => $row) {
                     foreach ($headers as $colIndex => $header) {
                         $value = $row[$header] ?? null;
-                        $sheet->setCellValue(
+                        $this->writeCell(
+                            $sheet,
                             [$colIndex + 1, $rowOffset + 2],
-                            is_scalar($value) || $value === null ? (string) ($value ?? '') : $this->stringify($value)
+                            $value
                         );
                     }
                 }
             } elseif (is_array($data) && $data !== []) {
-                $sheet->setCellValue('A1', 'Field');
-                $sheet->setCellValue('B1', 'Nilai');
+                $this->writeCell($sheet, 'A1', 'Field');
+                $this->writeCell($sheet, 'B1', 'Nilai');
                 $rowOffset = 2;
                 foreach ($data as $key => $value) {
-                    $sheet->setCellValue('A' . $rowOffset, (string) $key);
-                    $sheet->setCellValue('B' . $rowOffset, is_scalar($value) || $value === null ? (string) ($value ?? '') : $this->stringify($value));
+                    $this->writeCell($sheet, 'A' . $rowOffset, (string) $key);
+                    $this->writeCell($sheet, 'B' . $rowOffset, $value);
                     $rowOffset++;
                 }
             } else {
-                $sheet->setCellValue('A1', 'Tidak ada data');
+                $this->writeCell($sheet, 'A1', 'Tidak ada data');
             }
         }
 
@@ -247,6 +251,35 @@ class ReportExportService
         return $html . '</body></html>';
     }
 
+    private function writeCell(Worksheet $sheet, string|array $coordinate, mixed $value): void
+    {
+        if (is_int($value) || is_float($value)) {
+            if (is_int($value) && abs($value) > 999_999_999_999_999) {
+                $sheet->setCellValueExplicit($coordinate, (string) $value, DataType::TYPE_STRING);
+            } else {
+                $sheet->setCellValueExplicit($coordinate, $value, DataType::TYPE_NUMERIC);
+            }
+
+            return;
+        }
+
+        if (is_bool($value)) {
+            $sheet->setCellValueExplicit($coordinate, $value, DataType::TYPE_BOOL);
+
+            return;
+        }
+
+        if ($value instanceof DateTimeInterface) {
+            $sheet->setCellValueExplicit($coordinate, $value->format('Y-m-d H:i:s'), DataType::TYPE_STRING);
+
+            return;
+        }
+
+        // User-controlled and reported text is always written as an explicit string cell so
+        // spreadsheet software never evaluates values such as "=...", "+...", "-..." or "@...".
+        $sheet->setCellValueExplicit($coordinate, $this->stringify($value), DataType::TYPE_STRING);
+    }
+
     private function stringify(mixed $value): string
     {
         if (is_string($value)) {
@@ -262,7 +295,12 @@ class ReportExportService
             return (string) $value;
         }
 
-        return (string) json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $encoded = json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($encoded === false) {
+            throw new RuntimeException('Data laporan gagal diserialisasi ke JSON.');
+        }
+
+        return $encoded;
     }
 
     private function isListOfArrays(mixed $data): bool

@@ -80,22 +80,55 @@ class PublicWebsiteTest extends TestCase
 
     public function test_public_members_statistics_and_parameter_validation(): void
     {
-        Member::create([
+        $published = Member::create([
             'nim' => '111',
             'full_name' => 'A',
             'generation' => 2023,
             'status' => 'active',
         ]);
-        Member::create([
+        MemberPublication::create([
+            'member_id' => $published->id,
+            'is_published' => true,
+            'consented_at' => now(),
+        ]);
+
+        $unpublished = Member::create([
             'nim' => '222',
             'full_name' => 'B',
             'generation' => 2024,
             'status' => 'active',
         ]);
+        MemberPublication::create([
+            'member_id' => $unpublished->id,
+            'is_published' => false,
+        ]);
+
+        // Legacy active member without a publication consent row is excluded.
+        Member::create([
+            'nim' => '333',
+            'full_name' => 'C',
+            'generation' => 2024,
+            'status' => 'active',
+        ]);
+
+        $inactive = Member::create([
+            'nim' => '444',
+            'full_name' => 'D',
+            'generation' => 2024,
+            'status' => 'inactive',
+        ]);
+        MemberPublication::create([
+            'member_id' => $inactive->id,
+            'is_published' => true,
+            'consented_at' => now(),
+        ]);
 
         $this->getJson('/public/members/statistics')
             ->assertOk()
-            ->assertJsonPath('total_active_members', 2);
+            ->assertJsonPath('total_active_members', 1)
+            ->assertJsonCount(1, 'by_generation')
+            ->assertJsonPath('by_generation.0.generation', 2023)
+            ->assertJsonPath('by_generation.0.total', 1);
 
         $this->getJson('/public/members?generation=invalid')
             ->assertStatus(422)

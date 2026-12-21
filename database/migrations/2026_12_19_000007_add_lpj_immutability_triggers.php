@@ -48,20 +48,81 @@ return new class extends Migration
             throw new \RuntimeException('Unsupported database driver for LPJ immutability triggers: ' . $driver);
         }
 
-        foreach ($statements as $statement) {
-            DB::unprepared($statement);
+        $this->dropTriggersQuietly();
+
+        try {
+            foreach ($statements as $statement) {
+                DB::unprepared($statement);
+            }
+
+            $this->assertTriggersExist();
+        } catch (\Throwable $e) {
+            $this->dropTriggersQuietly();
+
+            throw new \RuntimeException(
+                'Pembuatan trigger immutable LPJ gagal; trigger parsial telah dibersihkan. '
+                . 'Periksa hak akses TRIGGER (dan izin trigger pada konfigurasi binary log MySQL) lalu jalankan ulang migration. '
+                . 'Detail: ' . $e->getMessage(),
+                0,
+                $e
+            );
         }
     }
 
     public function down(): void
     {
-        foreach ([
+        foreach ($this->triggerNames() as $trigger) {
+            DB::unprepared('DROP TRIGGER IF EXISTS ' . $trigger);
+        }
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function triggerNames(): array
+    {
+        return [
             self::DOC_UPDATE_TRIGGER,
             self::DOC_DELETE_TRIGGER,
             self::VERSION_UPDATE_TRIGGER,
             self::VERSION_DELETE_TRIGGER,
-        ] as $trigger) {
-            DB::unprepared('DROP TRIGGER IF EXISTS ' . $trigger);
+        ];
+    }
+
+    private function assertTriggersExist(): void
+    {
+        $driver = DB::connection()->getDriverName();
+
+        if ($driver === 'sqlite') {
+            $existing = DB::table('sqlite_master')
+                ->where('type', 'trigger')
+                ->whereIn('name', $this->triggerNames())
+                ->pluck('name')
+                ->all();
+        } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
+            $existing = DB::table('information_schema.TRIGGERS')
+                ->where('TRIGGER_SCHEMA', DB::connection()->getDatabaseName())
+                ->whereIn('TRIGGER_NAME', $this->triggerNames())
+                ->pluck('TRIGGER_NAME')
+                ->all();
+        } else {
+            throw new \RuntimeException('Unsupported database driver for LPJ immutability triggers: ' . $driver);
+        }
+
+        $missing = array_values(array_diff($this->triggerNames(), $existing));
+        if ($missing !== []) {
+            throw new \RuntimeException('Trigger immutable LPJ tidak lengkap setelah dibuat: ' . implode(', ', $missing));
+        }
+    }
+
+    private function dropTriggersQuietly(): void
+    {
+        foreach ($this->triggerNames() as $trigger) {
+            try {
+                DB::unprepared('DROP TRIGGER IF EXISTS ' . $trigger);
+            } catch (\Throwable) {
+                // Cleanup is best-effort; the migration remains unrecorded and can be retried.
+            }
         }
     }
 };

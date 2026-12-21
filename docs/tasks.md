@@ -141,7 +141,7 @@
 ### Catatan Validasi M12-03 (Environment Development)
 
 - Konfigurasi dan schema aktif mengarah ke database `orbit`. Server XAMPP yang tersedia melaporkan **MariaDB 10.4.32**, bukan MySQL 8.0+ yang ditetapkan sebagai target; hasil ini tidak dapat dianggap sebagai validasi MySQL 8.
-- Pada validasi sebelum remediasi backend, `php artisan migrate:status` menunjukkan seluruh 10 migration lama tercatat `Ran`, tanpa migration pending. Tidak ada migration dijalankan atau diubah pada database development/pengguna; enam migration remediasi `2026_12_19_000001`–`000006` yang ditambahkan kemudian berstatus belum dijalankan.
+- Pada validasi sebelum remediasi backend, `php artisan migrate:status` menunjukkan seluruh 10 migration lama tercatat `Ran`, tanpa migration pending. Tidak ada migration dijalankan atau diubah pada database development/pengguna; tujuh migration remediasi `2026_12_19_000001`–`000007` yang ditambahkan kemudian berstatus belum dijalankan.
 - Pemeriksaan metadata read-only menemukan 34 tabel InnoDB, 32 foreign key, 13 unique constraint, kolom transaksi keuangan `DECIMAL(15,2)`, progres `DECIMAL(5,2)`, serta kolom JSON MariaDB berupa `LONGTEXT` dengan constraint `JSON_VALID`.
 - Smoke test terisolasi: `$env:ORBIT_MYSQL_SMOKE='1'; php artisan test tests\Feature\MySqlSmokeTest.php` — **1 test lulus, 63 assertions, exit code 0** pada MariaDB tersebut. Alur mencakup login, dashboard, public API, CRUD organisasi, tugas dan progres, LPJ upload/download, transaksi dan saldo, evaluasi, laporan dan JSON persistence, audit log, serta konten publik. Probe unique/FK turut lulus.
 - Semua data smoke test berada dalam transaksi; test memastikan data admin uji hilang setelah rollback. File uji menggunakan direktori storage privat terpisah yang dibersihkan saat teardown. Tidak ada data organisasi existing yang diubah secara permanen.
@@ -151,7 +151,7 @@
 
 ### Catatan Remediasi Backend (REM-05 s.d. REM-12)
 
-- **Status keseluruhan:** implementasi backend selesai dan teruji pada SQLite in-memory; **enam migration baru belum dijalankan** pada database development/pengguna dan validasi MySQL 8.0+ tetap pending. `.env`, database pengguna, dan frontend tidak diubah; tidak ada commit/push.
+- **Status keseluruhan:** implementasi backend selesai dan teruji pada SQLite in-memory; **tujuh migration baru belum dijalankan** pada database development/pengguna dan validasi MySQL 8.0+ tetap pending. `.env`, database pengguna, dan frontend tidak diubah; tidak ada commit/push. Status final per finding dan hasil pengujian terbaru dicatat pada bagian "Tindak Lanjut Final Remediasi Backend" di bawah.
 
 | ID | Cakupan | Hasil |
 | :--- | :--- | :--- |
@@ -165,11 +165,67 @@
 
 - **Endpoint baru/berubah:** `/internal/admins` (CRUD/aktivasi/nonaktifkan), `/internal/tasks/{task}/verify`, `/internal/organization-profile` (draft/publish/logo), `/internal/members/{member}/photo`, `/public/members/{member}/photo`, `/public/organization/logo`, dan `POST /internal/reports/generate` menerima `format`. Kontrak lengkap: `docs/api.md`.
 - **Aturan yang dipertahankan:** `work_programs.division_id` wajib (REM-01); state machine LPJ + revisi chain + `lpj_document_versions` append-only (REM-02); tipe kategori keuangan tidak dapat diubah saat dipakai transaksi (REM-03); Ketua read-only kecuali menonaktifkan Sekretaris; Sekretaris pengelola operasional; anggota tanpa akun; tugas `Selesai` hanya melalui verifikasi Sekretaris; ekstraksi LPJ tidak otomatis membuat transaksi keuangan.
-- **Migration baru (belum dijalankan):** `2026_12_19_000001_add_fr19_fields_to_work_programs_table.php`, `2026_12_19_000002_enhance_lpj_state_machine_and_revisions.php`, `2026_12_19_000003_create_lpj_document_versions_table.php`, `2026_12_19_000004_add_draft_and_publish_to_organization_profiles_table.php`, `2026_12_19_000005_add_export_format_to_reports_table.php`, `2026_12_19_000006_add_audit_log_append_only_triggers.php`.
-- **Pengujian akhir (SQLite in-memory):** `$env:DB_CONNECTION='sqlite'; $env:DB_DATABASE=':memory:'; php artisan test` → **147 passed, 1 skipped, 1500 assertions, 0 failed** (exit code 0). Test yang di-skip adalah `MySqlSmokeTest` (opt-in `ORBIT_MYSQL_SMOKE=1`, tidak dijalankan karena target MySQL 8 belum tersedia).
+- **Migration baru (belum dijalankan):** `2026_12_19_000001_add_fr19_fields_to_work_programs_table.php`, `2026_12_19_000002_enhance_lpj_state_machine_and_revisions.php`, `2026_12_19_000003_create_lpj_document_versions_table.php`, `2026_12_19_000004_add_draft_and_publish_to_organization_profiles_table.php`, `2026_12_19_000005_add_export_format_to_reports_table.php`, `2026_12_19_000006_add_audit_log_append_only_triggers.php`, `2026_12_19_000007_add_lpj_immutability_triggers.php`.
+- **Pengujian remediasi awal (SQLite in-memory, sebelum audit final):** `php artisan test` → **147 passed, 1 skipped, 1500 assertions, 0 failed** (exit code 0). Test yang di-skip adalah `MySqlSmokeTest` (opt-in `ORBIT_MYSQL_SMOKE=1`). Hasil terbaru setelah audit final ada di bagian berikutnya.
 - **Test baru remediasi:** `TaskVerificationTest`, `AdminAccountManagementTest`, `MediaManagementTest`, `AuditLogImmutabilityTest`; perluasan `OrganizationProfileTest`, `EvaluationReportingTest`, dan `AuthorizationPolicyTest`.
 - **Dokumentasi:** `docs/api.md` dibuat; `docs/database.md`, `docs/architecture.md`, `docs/tasks.md`, dan `README.md` diperbarui. `docs/design.md` tidak diubah.
-- **M12-03 tetap In Progress:** enam migration remediasi harus divalidasi/dijalankan pada MySQL 8.0+ setelah backup dan persetujuan; smoke test MySQL 8 belum dapat dijalankan pada environment saat ini.
+- **M12-03 tetap In Progress:** tujuh migration remediasi harus divalidasi/dijalankan pada MySQL 8.0+ setelah backup dan persetujuan; smoke test MySQL 8 belum dapat dijalankan pada environment saat ini. Runbook rollout/rollback/backfill/staging ada di `docs/deployment.md`.
+
+### Tindak Lanjut Final Remediasi Backend (H-01, M-01 s.d. M-07, L-01 s.d. L-03)
+
+- **Cakupan:** audit dan penutupan gap backend saja. Frontend, `.env`, database pengguna/development, dan `docs/design.md` tidak diubah; tidak ada commit/push; tidak ada dependensi baru.
+- **Status finding:**
+
+| ID | Temuan | Status akhir |
+| :--- | :--- | :--- |
+| H-01 | Rollback `000002` berisiko kehilangan metadata reviewed/rejected/revisi | **Done/terverifikasi (SQLite)** — rollback menolak bila ada `reviewed_at`/`reviewed_by`/status reviewed, metadata rejected, atau baris revisi (`parent_document_id`); test ditambahkan pada `MigrationSafetyTest`. Eksekusi rollback pada MySQL 8.0+ masih pending. |
+| M-01 | Reupload LPJ harus membersihkan ekstraksi lama/kegagalan | **Done/terverifikasi (SQLite)** — perilaku reupload & cleanup ekstraksi tercakup test LPJ yang lulus. |
+| M-02 | Duplikasi revisi LPJ harus dicegah dengan lock + unique constraint | **Done/terverifikasi (SQLite; lock/unique MySQL pending)** — aturan aplikasi, transaksi, dan unique `(parent_document_id, revision_number)` teruji pada SQLite. |
+| M-03 | Penghapusan divisi harus aman terhadap relasi/race | **Done/terverifikasi (SQLite; lock/FK MySQL pending)** — `DivisionController::destroy` memakai transaksi + `lockForUpdate()`, cek anggota/program kerja, dan memetakan pelanggaran FK ke `422`. |
+| M-04 | Imutabilitas LPJ `verified` & versi harus ditegakkan aplikasi + database | **Done/terverifikasi (SQLite; trigger MySQL pending)** — model, service, dan trigger `000007` teruji pada SQLite. |
+| M-05 | Trigger audit/LPJ harus pulih dari pembuatan parsial | **Done/terverifikasi (SQLite; trigger MySQL pending)** — migration `000006`/`000007` membersihkan trigger parsial sebelum/sesudah kegagalan, memverifikasi keberadaan semua trigger, dan memberi error actionable; diuji untuk audit log (`000006`) dan LPJ (`000007`). |
+| M-06 | Backfill LPJ versions & profil harus tervalidasi, idempoten, dapat dilanjutkan | **Done/terverifikasi (SQLite; DDL/backfill MySQL pending)** — backfill per baris, validasi jumlah/kelengkapan, tanpa `INSERT IGNORE`; diuji idempoten/resume/kegagalan pada SQLite. |
+| M-07 | Aturan akun admin (peran, self, last secretary, audit) | **Done/terverifikasi** — tercakup `AdminAccountManagementTest` yang lulus. |
+| L-01 | `work_programs.division_id` nullable untuk data legacy | **Done/terverifikasi (SQLite)** — data legacy tetap terbaca dengan `division: null` tanpa divisi rekaan; API create tetap wajib `division_id`; prosedur backfill manual didokumentasikan di `docs/deployment.md` dan `docs/database.md`. |
+| L-02 | Cleanup file baru saat upload gagal/transaksi gagal | **Done/terverifikasi (SQLite)** — `PrivateFile` memverifikasi penulisan dan membersihkan file baru; `MediaService`/`FinanceService`/`LpjService` membersihkan file baru saat kegagalan; `ReportService` membersihkan arsip bila DB gagal; penghapusan file lama memakai containment kanonik `PrivateFile::delete()`. |
+| L-03 | Batasan append-only audit log | **Done/terverifikasi (SQLite; trigger MySQL pending)** — didokumentasikan: `UPDATE`/`DELETE` ditolak trigger, `INSERT` tetap diizinkan, `TRUNCATE` tidak dicegat, DBA berhak istimewa di luar kontrol aplikasi. |
+
+- **Perubahan implementasi utama:**
+  - `phpunit.xml` mengatur default SQLite in-memory sehingga `php artisan test` aman tanpa override shell dan tanpa menyentuh `.env`.
+  - Upload LPJ, foto anggota, logo, dan lampiran keuangan menangani kegagalan storage sebagai `422` dengan pesan generik; generate laporan tetap `500` generik dan `ReportExportService` melempar exception bila serialisasi JSON gagal.
+  - `LpjService` membaca file ekstraksi melalui `PrivateFile::path()` untuk pengecekan containment.
+  - Test baru `StorageFailureHandlingTest.php` (7 test) mencakup kegagalan storage upload, preservasi foto lama, cleanup file saat DB gagal, kegagalan storage laporan, kegagalan encoding JSON laporan, dan penolakan penghapusan file lama di luar containment kanonik; `MigrationSafetyTest.php` diperluas untuk rollback metadata reviewed dan pemulihan/idempotensi trigger `000007`.
+- **Hasil pengujian terbaru (SQLite in-memory, default `php artisan test`):**
+  - Test terarah: LPJ **22 passed (215 assertions)**; Organisasi/Program Kerja **11 passed (155 assertions)**; Akun Admin **11 passed (127 assertions)**; Audit Log/Migration Safety **12 passed (68 assertions)**; Storage/Media/QA **27 passed (333 assertions)**; Profil Organisasi **7 passed (108 assertions)**; Keuangan **14 passed (136 assertions)**; Auth/RBAC & Policy **15 passed (89 assertions)**; Publik & Konten Publik **17 passed (184 assertions)**.
+  - Suite penuh: `php artisan test --compact` → **184 passed, 1 skipped, 1861 assertions, 0 failed**, exit code `0`, durasi `19.31s` (rerun final setelah laporan ditambahkan; run sebelumnya `21.02s`). Test yang di-skip adalah `MySqlSmokeTest` (opt-in `ORBIT_MYSQL_SMOKE=1`; tidak dijalankan pada database pengguna).
+
+### Tindak Lanjut Remediasi Phase 2 (Audit Final)
+
+- **Cakupan:** perbaikan temuan audit final pada statistik publik, formula XLSX, containment penghapusan file privat, penguncian verifikasi tugas, race kategori/tipe keuangan beserta pemetaan `422`, konsistensi dokumen, dan penguatan test. Frontend, `.env`, database pengguna, dependency, dan `docs/design.md` tidak diubah; tidak ada migration yang dijalankan.
+- **Temuan yang ditangani:** statistik publik kini hanya menghitung anggota `active` dengan `member_publications.is_published = true`; teks pengguna XLSX ditulis sebagai sel string eksplisit; `PrivateFile::delete()` memakai validasi path relatif + containment kanonik untuk cleanup media/lampiran/LPJ/laporan; `TaskService::verify()` mengunci baris tugas; transaksi/kategori keuangan mengunci baris terkait dan error domain dipetakan ke `422`; `DatabaseFoundationTest` mencakup 26 tabel termasuk `lpj_document_versions`; `MigrationSafetyTest` mencakup pemulihan/idempotensi trigger `000007`; referensi/penomoran dokumen diperbaiki.
+- **Tetap blocked/pending:** requirement penolakan tugas (`F-01`) dan format LPJ `.doc` (`F-02`) memerlukan keputusan produk; validasi MySQL 8.0+ untuk migration, enum, trigger `SIGNAL`, lock/unique InnoDB, serta rollback/backfill tetap `BLOCKED` sampai environment target tersedia. Status `docs/requirement.md` Draft tidak diubah tanpa otorisasi.
+- **Hasil pengujian Phase 2 (SQLite in-memory):** test terarah **78 passed (843 assertions)**; suite penuh **184 passed, 1 skipped, 1861 assertions, 0 failed**, exit code `0`, durasi `19.31s` (rerun final). Laporan lengkap: `docs/remediation-phase-2-report.md`.
+- **Dokumentasi:** `docs/database.md`, `docs/architecture.md`, `docs/api.md`, `docs/tasks.md`, `README.md` diperbarui; `docs/deployment.md` dibuat sebagai runbook backup, rollout, rollback, backfill, hak akses, pemulihan kegagalan, dan checklist staging MySQL 8.
+- **Status kesiapan:** backend siap untuk validasi staging pada MySQL 8.0+; **belum siap production**. Validasi MySQL 8.0+ (migration `000001`–`000007`, trigger `SIGNAL`, enum, lock/unique InnoDB, backup/restore) dan smoke test pada target tetap menjadi blocker **M12-03** karena hanya MariaDB 10.4.32 yang tersedia dan migration tidak boleh dijalankan pada database pengguna.
+
+### Tindak Lanjut Remediasi Phase 3 (F-01, F-02, F-07)
+
+- **Cakupan:** implementasi keputusan yang disetujui untuk `F-01` (penolakan verifikasi tugas), `F-02` (dukungan format LPJ), dan `F-07` (refaktor arsitektur controller ke Form Requests + Service Layer + Policy), beserta sinkronisasi dokumentasi dan pengujian regresi. Frontend, `.env`, database pengguna/development, dependency, migration, dan `docs/design.md` tidak diubah; tidak ada commit/push.
+- **F-01 (Task Rejection) — VERIFIED pada SQLite in-memory:**
+  - Route baru `POST /internal/tasks/{task}/reject` pada grup `role:sekretaris`; Form Request `RejectTaskRequest` mewajibkan `reason` string maks 1000 karakter.
+  - `TaskService::reject()` mengunci baris tugas (`lockForUpdate()`), hanya menerima status `Menunggu Verifikasi`, mengembalikan status ke `Sedang Dikerjakan`, mengosongkan `verified_at`/`verified_by`, menghitung ulang progres, dan mencatat audit `reject` modul `tasks` berisi `rejection_reason` serta nilai lama/baru. Alasan kosong/spasi ditolak `422`; status lain termasuk `Selesai` ditolak `422`; guest/Ketua `401`/`403`. Tugas dapat diperbaiki dan diajukan ulang; `Selesai` tetap hanya melalui verifikasi. Tanpa perubahan skema (`audit_logs` append-only menyimpan riwayat).
+  - Test baru pada `TaskVerificationTest`: 8 skenario penolakan; total file 14 passed (104 assertions).
+- **F-02 (LPJ Format Support) — VERIFIED pada SQLite in-memory:**
+  - Format yang benar-benar dapat divalidasi, dibaca, disimpan, dan diekstraksi hanya **PDF** dan **DOCX**; tidak ada format khusus penyimpanan tanpa ekstraksi. `App\Support\LpjFileFormat` memusatkan allowlist ekstensi + MIME, pencocokan pasangan, batas 10 MB, dan error validasi; aturan diterapkan pada upload, reupload, dan revise serta dicek ulang di service.
+  - `.doc`/`application/msword`, format lain, ketidaksesuaian ekstensi-MIME, file rusak/palsu, dan ukuran berlebih ditolak `422` tanpa menyimpan file/metadata; ekstraksi hanya menangani PDF/DOCX (cabang `.doc` dihapus). Status LPJ tetap `uploaded`, `extracted`, `reviewed`, `verified`, `rejected`; versi file append-only.
+  - Test baru `LpjFormatSupportTest` (7 test, 49 assertions) mencakup PDF/DOCX nyata, `.doc`, mismatch ekstensi/MIME, file rusak/palsu, ukuran berlebih, dan konsistensi status/versi; test LPJ existing (`LpjManagementTest`, `LpjStateMachineTest`) tetap lulus 18 passed (202 assertions).
+- **F-07 (Controller Architecture Refactor) — VERIFIED pada SQLite in-memory:**
+  - Service baru: `DivisionService`, `PositionService`, `ActivityService`, `MemberService`, `WorkProgramService`, `PublicWebsiteService`; Form Request baru untuk organisasi (`Organization/*`), admin/filter internal, evaluasi, keuangan, laporan, konten publik, dan endpoint publik.
+  - Controller internal terkait dan `PublicWebsiteController` menjadi tipis: validasi di Form Request, logika bisnis/transaksi/audit di Service, otorisasi resource tetap di Policy (`$this->authorize()`), response JSON/status code/pesan dipertahankan. Filter yang sebelumnya belum tervalidasi kini tervalidasi Form Request tanpa mengubah kontrak endpoint yang tidak diwajibkan.
+  - Test regresi baru `ControllerRefactoringTest` (6 test, 77 assertions) mencakup validasi filter, filter publik, pesan dependensi hapus divisi/jabatan/anggota/kegiatan/program kerja tanpa audit saat ditolak, unique ignore-self, dan Ketua tetap read-only.
+- **Hasil pengujian Phase 3 (SQLite in-memory):** suite penuh `php artisan test --compact` → **205 passed, 1 skipped, 2052 assertions, 0 failed**, exit code `0`, durasi `15.08s` (skip adalah `MySqlSmokeTest` opt-in yang tidak dijalankan pada database pengguna). Laporan lengkap: `docs/remediation-phase-3-report.md`.
+- **Dokumentasi:** `docs/requirement.md` (FR-25/FR-26/FR-26A, FR-35, FR-43, BR-08/BR-12, use case 8.4/8.5, kriteria penerimaan; status Draft tidak diubah), `docs/architecture.md`, `docs/api.md`, `docs/rules.md`, `docs/database.md`, `docs/tasks.md`, dan `README.md` disinkronkan.
+- **Tetap blocked:** validasi MySQL 8.0+ (migration, enum, trigger `SIGNAL`, lock/unique InnoDB, rollback/backfill, smoke test target) tetap **BLOCKED**; `M12-03` tetap In Progress dan ORBIT belum siap production. Tidak ada migration yang dijalankan.
 
 ---
 

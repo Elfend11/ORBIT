@@ -110,6 +110,7 @@ Route::prefix('internal')
             Route::post('/work-programs/{workProgram}/tasks', [TaskController::class, 'store']);
             Route::put('/tasks/{task}', [TaskController::class, 'update']);
             Route::post('/tasks/{task}/verify', [TaskController::class, 'verify']);
+            Route::post('/tasks/{task}/reject', [TaskController::class, 'reject']);
             Route::delete('/tasks/{task}', [TaskController::class, 'destroy']);
 
             Route::post('/activities', [ActivityController::class, 'store']);

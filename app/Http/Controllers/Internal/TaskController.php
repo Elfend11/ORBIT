@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Internal\RejectTaskRequest;
 use App\Http\Requests\Internal\StoreTaskRequest;
 use App\Http\Requests\Internal\UpdateTaskRequest;
 use App\Models\Task;
@@ -56,6 +57,22 @@ class TaskController extends Controller
 
         return response()->json([
             'message' => 'Tugas berhasil diverifikasi dan ditandai Selesai.',
+            'data' => $task,
+        ]);
+    }
+
+    public function reject(RejectTaskRequest $request, Task $task): JsonResponse
+    {
+        $this->authorize('update', $task);
+
+        try {
+            $task = $this->taskService->reject($task, $request->validated('reason'), $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json([
+            'message' => 'Tugas berhasil ditolak dan dikembalikan ke status Sedang Dikerjakan.',
             'data' => $task,
         ]);
     }

@@ -11,10 +11,13 @@ use App\Models\Report;
 use App\Models\Role;
 use App\Models\Task;
 use App\Models\WorkProgram;
+use App\Services\ReportExportService;
 use Database\Seeders\RoleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\IOFactory as SpreadsheetIOFactory;
 use Tests\TestCase;
 
 class EvaluationReportingTest extends TestCase
@@ -459,5 +462,67 @@ class EvaluationReportingTest extends TestCase
         $report->save();
 
         $this->getJson("/internal/reports/{$reportId}/download")->assertStatus(500);
+    }
+
+    public function test_xlsx_export_forces_user_text_to_string_cells_and_preserves_normal_values(): void
+    {
+        Storage::fake('local');
+
+        $payload = [
+            'meta' => [
+                'title' => '=HYPERLINK("http://evil.example","klik")',
+                'report_type' => 'organization_summary',
+                'generated_at' => '2026-12-21T10:00:00+07:00',
+                'generated_by' => ['name' => '+Dibuat'],
+                'sources' => ['tasks'],
+                'filters' => [],
+            ],
+            'summary' => [
+                'tasks' => ['count' => 2],
+            ],
+            'data' => [
+                'tasks' => [
+                    ['title' => '=SUM(1,1)', 'amount' => 1250.5, 'count' => 42, 'active' => true, 'created_at' => new \DateTimeImmutable('2026-12-21 10:00:00')],
+                    ['title' => '+1+1', 'amount' => 10, 'count' => 1, 'active' => false, 'created_at' => new \DateTimeImmutable('2026-12-22 11:00:00')],
+                    ['title' => '-1+1', 'amount' => 20, 'count' => 2, 'active' => true, 'created_at' => new \DateTimeImmutable('2026-12-23 12:00:00')],
+                    ['title' => '@SUM(1,1)', 'amount' => 30, 'count' => 3, 'active' => true, 'created_at' => new \DateTimeImmutable('2026-12-24 13:00:00')],
+                    ['title' => 'Teks normal', 'amount' => 40, 'count' => 4, 'active' => true, 'created_at' => new \DateTimeImmutable('2026-12-25 14:00:00')],
+                ],
+            ],
+        ];
+
+        $binary = $this->app->make(ReportExportService::class)->export($payload, 'xlsx');
+        Storage::disk('local')->put('reports/test-formula.xlsx', $binary);
+        $path = Storage::disk('local')->path('reports/test-formula.xlsx');
+
+        $spreadsheet = SpreadsheetIOFactory::load($path);
+        $summary = $spreadsheet->getSheet(0);
+
+        $this->assertSame(DataType::TYPE_STRING, $summary->getCell('B1')->getDataType());
+        $this->assertSame('=HYPERLINK("http://evil.example","klik")', $summary->getCell('B1')->getValue());
+        $this->assertSame(DataType::TYPE_STRING, $summary->getCell('B4')->getDataType());
+        $this->assertSame('+Dibuat', $summary->getCell('B4')->getValue());
+
+        $sheet = $spreadsheet->getSheetByName('Tasks');
+        $this->assertNotNull($sheet);
+        $this->assertSame('title', $sheet->getCell('A1')->getValue());
+
+        foreach (['=SUM(1,1)', '+1+1', '-1+1', '@SUM(1,1)'] as $offset => $malicious) {
+            $row = $offset + 2;
+            $this->assertSame($malicious, $sheet->getCell('A' . $row)->getValue());
+            $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('A' . $row)->getDataType());
+        }
+
+        $this->assertSame('Teks normal', $sheet->getCell('A6')->getValue());
+        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('A6')->getDataType());
+
+        $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('B2')->getDataType());
+        $this->assertEquals(1250.5, $sheet->getCell('B2')->getValue());
+        $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('C2')->getDataType());
+        $this->assertEquals(42, $sheet->getCell('C2')->getValue());
+        $this->assertSame(DataType::TYPE_BOOL, $sheet->getCell('D2')->getDataType());
+        $this->assertTrue($sheet->getCell('D2')->getValue());
+        $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('E2')->getDataType());
+        $this->assertSame('2026-12-21 10:00:00', $sheet->getCell('E2')->getValue());
     }
 }

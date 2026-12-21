@@ -58,12 +58,13 @@ ORBIT adalah sistem informasi berbasis web untuk **satu organisasi per instalasi
 Struktur lapisan backend:
 - **Routes (`routes/web.php`, `routes/api.php`):** Memisahkan rute publik, rute autentikasi admin, dan rute internal dashboard. Seluruh rute internal menggunakan prefix `/internal`; rute publik menggunakan `/public`.
 - **Middleware:** `auth` (memastikan admin login), `role:ketua,sekretaris` pada rute internal baca, dan `role:sekretaris` pada rute tulis (termasuk manajemen akun admin). Middleware hanya menangani autentikasi dan pembatasan peran; otorisasi bisnis per resource ditegakkan oleh Laravel Policies melalui `$this->authorize(...)` di controller.
-- **Form Requests (`app/Http/Requests`):** Validasi input ketat di sisi server (termasuk validasi file PDF/DOCX, gambar JPG/PNG/WebP maks 2 MB, format ekspor laporan `json/pdf/xlsx/docx`, dan `division_id` wajib pada program kerja).
-- **Controllers (`app/Http/Controllers`):** Tipis (*thin controllers*), hanya menerima request, memanggil `authorize`, memanggil Service, dan mengembalikan response JSON/file.
-- **Service Layer (`app/Services`):** Menampung seluruh logika bisnis: `TaskService` (verifikasi tugas), `AdminService` (manajemen akun admin), `OrganizationProfileService` (draft/publish profil), `MediaService` (upload/ganti/hapus media privat), `ProgressService`, `LpjService` (state machine & revisi LPJ), `FinanceService`, `EvaluationService`, `ReportService` + `ReportExportService` (ekspor PDF/XLSX/DOCX), `AuditLogService`.
+- **Form Requests (`app/Http/Requests`):** Validasi input ketat di sisi server melalui Form Request per modul (`Organization`, `Internal`, `Lpj`, `Evaluation`, `Finance`, `Report`, `PublicContent`, `Public`, `Audit`, `Auth`, dll.). Validasi mencakup file LPJ PDF/DOCX (allowlist ekstensi + MIME + ukuran maks 10 MB), gambar JPG/PNG/WebP maks 2 MB, format ekspor laporan `json/pdf/xlsx/docx`, `division_id` wajib pada program kerja, filter daftar (`per_page`, tanggal, status), serta `reason` wajib pada penolakan tugas/LPJ. `authorize()` Form Request mengembalikan `true`; otorisasi resource tetap ditegakkan melalui Policy `$this->authorize()` di controller dan middleware peran sehingga kontrak `401`/`403`/`422` tidak berubah.
+- **Controllers (`app/Http/Controllers`):** Tipis (*thin controllers*), hanya menerima request, memanggil `authorize`, memanggil Service, memetakan error domain (`RuntimeException`) ke `422` dengan pesan yang ditetapkan, dan mengembalikan response JSON/file. Controller `Internal/*` dan `Public/PublicWebsiteController` telah direfaktor pada Phase 3 untuk menggunakan Form Request dan Service tanpa mengubah kontrak API.
+- **Service Layer (`app/Services`):** Menampung seluruh logika bisnis: `TaskService` (verifikasi dan penolakan tugas), `AdminService` (manajemen akun admin), `OrganizationProfileService` (draft/publish profil), `MediaService` (upload/ganti/hapus media privat), `ProgressService`, `LpjService` (state machine, validasi format, & revisi LPJ), `FinanceService`, `EvaluationService`, `ReportService` + `ReportExportService` (ekspor PDF/XLSX/DOCX), `AuditLogService`, serta service CRUD Phase 3: `DivisionService`, `PositionService`, `ActivityService`, `MemberService`, `WorkProgramService`, dan `PublicWebsiteService` (query publik dan resolusi media privat). Validasi format LPJ dipusatkan di `App\Support\LpjFileFormat`.
 - **Policies (`app/Policies`):** `OperationalPolicy` untuk resource operasional (view/create/update/delete), `AdminPolicy` untuk manajemen akun admin, `AuditLogPolicy` read-only. Semua controller internal memanggil `$this->authorize(...)`; route `/internal/operational-check` sementara telah dihapus.
 - **Models (`app/Models`):** Eloquent ORM dengan relasi eksplisit dan `$fillable`/`$guarded` yang ketat. `App\Models\User` dan `UserFactory` telah dihapus karena anggota tidak memiliki akun; migration lama tabel `users` dibiarkan tanpa perubahan.
 - **Form Requests & validasi error konsisten:** Pelanggaran aturan bisnis pada service dikembalikan sebagai `422` JSON dengan `message`, sedangkan otorisasi menghasilkan `401`/`403`.
+- **Integritas Operasi Kritis:** Penghapusan divisi memeriksa relasi anggota/program kerja di dalam transaksi dengan `lockForUpdate()`; pelanggaran foreign key tetap dipetakan ke `422` agar aman terhadap race condition. Verifikasi dan penolakan tugas mengunci baris `tasks` (`lockForUpdate()`) sebelum memeriksa status `Menunggu Verifikasi` agar aksi ganda/race ditolak; penolakan wajib beralasan, mengembalikan status ke `Sedang Dikerjakan`, menghapus metadata verifikasi, menghitung ulang progres, dan mencatat audit `reject` modul `tasks` dengan `rejection_reason`. Transaksi dan kategori keuangan mengunci baris terkait di dalam transaksi; perubahan tipe kategori yang berbalapan dengan permintaan transaksi dipetakan ke `422`. `work_programs.division_id` nullable hanya untuk data legacy sebelum backfill; pembuatan program kerja baru tetap mewajibkan `division_id`.
 
 ---
 
@@ -80,8 +81,9 @@ Struktur lapisan backend:
 ## 7. Database Architecture (MySQL InnoDB)
 
 - Menggunakan **MySQL dengan engine InnoDB** untuk mendukung *foreign key constraints* dan transaksi ACID.
-- Seluruh 25 entitas pada `docs/database.md` dipertahankan.
+- Seluruh 26 entitas pada `docs/database.md` dipertahankan, termasuk `lpj_document_versions`.
 - Operasi yang mengubah banyak tabel (mis. verifikasi tugas + hitung ulang progres, atau verifikasi LPJ) wajib dibungkus `DB::transaction()`.
+- Tujuh migration remediasi (`2026_12_19_000001`–`2026_12_19_000007`) menambahkan kolom/relasi baru, tabel riwayat versi LPJ, backfill tervalidasi, serta trigger append-only audit log dan imutabilitas LPJ. Status dan prosedur rollout ada di `docs/deployment.md`.
 
 ---
 
@@ -105,19 +107,37 @@ Struktur lapisan backend:
   - Resource publik hanya mengembalikan URL relatif (`photo_url`, `logo_url`), bukan path penyimpanan privat.
 - **Upload Media:** Sekretaris mengunggah foto anggota (`POST /internal/members/{member}/photo`, field `photo`) dan logo organisasi ke draft (`POST /internal/organization-profile/logo`, field `logo`); format JPG/JPEG/PNG/WebP, maks 2 MB. File lama yang diganti dihapus dengan aman setelah transaksi berhasil; logo draft dipromosikan menjadi `logo_path` saat publish dan logo terbit lama dibersihkan.
 - **LPJ Processing & State Machine:**
-  1. Sekretaris mengunggah PDF/DOCX → validasi MIME & ukuran → file asli disimpan permanen di disk privat; metadata file asli juga dicatat pada `lpj_document_versions` (append-only, dengan `revision_number`).
-  2. Status dokumen mengikuti `uploaded` → `extracted` → `reviewed` → `verified`, dengan `rejected` untuk penolakan beralasan. Sekretaris dapat mengunggah ulang (`reupload`) atau membuat revisi berantai (`revise`, `parent_document_id`).
+  1. Sekretaris mengunggah PDF/DOCX → validasi allowlist ekstensi + tipe MIME yang konsisten dan ukuran maks 10 MB (`LpjFileFormat`) → file asli disimpan permanen di disk privat; metadata file asli juga dicatat pada `lpj_document_versions` (append-only, dengan `revision_number`). Ekstensi/MIME di luar PDF/DOCX, ketidaksesuaian pasangan ekstensi-MIME, file `.doc`, file rusak/palsu, dan file >10 MB ditolak `422` tanpa menyimpan file atau metadata.
+  2. Status dokumen mengikuti `uploaded` → `extracted` → `reviewed` → `verified`, dengan `rejected` untuk penolakan beralasan. Sekretaris dapat mengunggah ulang (`reupload`) hanya dari status `rejected`, atau membuat revisi berantai (`revise`, `parent_document_id`, `revision_number` unik per parent) hanya dari status `verified`.
   3. Service ekstraksi mengisi `lpj_extractions`, `lpj_committee_members`, dan `lpj_financial_items`; hasil ekstraksi wajib ditinjau dan dikoreksi manusia sebelum verifikasi.
   4. LPJ berstatus `verified` bersifat immutable; koreksi dilakukan melalui LPJ baru yang terkait (`parent_document_id`), bukan mengubah dokumen terverifikasi.
   5. **Aturan Ketat:** Ekstraksi LPJ tidak otomatis membuat record di `financial_transactions`; pencatatan transaksi keuangan tetap melalui alur terpisah dengan konfirmasi.
-- **Laporan:** Generate laporan mendukung format `json` (default), `pdf`, `xlsx`, dan `docx`, disimpan pada `reports/YYYY/MM/{uuid}.{format}` di disk privat. Nama file unduhan disanitasi; path traversal ditolak. Ekspor laporan tidak mengubah data keuangan.
+  6. **Matriks Dukungan Format LPJ:**
+
+     | Format | Ekstensi | Tipe MIME | Kemampuan |
+     | :--- | :--- | :--- | :--- |
+     | PDF | `pdf` | `application/pdf` | Didukung penuh: divalidasi, disimpan, dibaca, dan diekstraksi |
+     | DOCX | `docx` | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | Didukung penuh: divalidasi, disimpan, dibaca, dan diekstraksi |
+     | DOC Word 97-2003 | `doc` | `application/msword` | Tidak didukung; ditolak `422` |
+     | Format lain | lainnya | lainnya | Tidak didukung; ditolak `422` |
+
+     Tidak ada format yang hanya didukung untuk penyimpanan tanpa ekstraksi; seluruh jalur upload LPJ memerlukan ekstraksi sehingga hanya format yang benar-benar dapat diproses yang diterima.
+- **Laporan:** Generate laporan mendukung format `json` (default), `pdf`, `xlsx`, dan `docx`, disimpan pada `reports/YYYY/MM/{uuid}.{format}` di disk privat. Nama file unduhan disanitasi; path traversal ditolak. Nilai teks pengguna pada XLSX ditulis sebagai sel string eksplisit agar tidak dievaluasi sebagai formula. Ekspor laporan tidak mengubah data keuangan.
+- **Konvensi Kegagalan Storage & Integritas File:**
+  - `PrivateFile::storeUploadedFile()` dan `putContents()` memverifikasi file benar-benar tersimpan dan menghapus file baru bila penulisan gagal; kegagalan dikembalikan sebagai `RuntimeException` dengan pesan generik.
+  - Upload LPJ, foto anggota, logo organisasi, dan lampiran keuangan yang gagal disimpan mengembalikan `422` dengan pesan generik; data database tidak berubah.
+  - Penggantian media (foto anggota/logo) menghapus file baru bila transaksi database gagal, dan hanya menghapus file lama setelah transaksi sukses. Penghapusan file lama, lampiran, LPJ, dan arsip laporan memakai `PrivateFile::delete()` yang memvalidasi path relatif aman dan containment kanonik (`realpath`) terhadap root disk privat serta direktori yang diizinkan; path traversal, prefix collision, symlink keluar, file hilang, atau target non-file tidak dihapus.
+  - `LpjService` membaca file ekstraksi melalui `PrivateFile::path()` sehingga path harus berada di dalam root disk privat.
+  - `ReportExportService` melempar exception bila serialisasi JSON gagal (`json_encode` error) atau output ekspor kosong; endpoint generate laporan mengembalikan `500` generik tanpa detail internal.
 
 ---
 
 ## 10. Audit Logging & Security Architecture
 
-- **Audit Log:** Service `AuditLogService` (insert-only) mencatat `admin_id`, `role_name`, `action`, `module`, `target_id`, `old_values`, `new_values`, dan `created_at` ke tabel `audit_logs`. Aksi penting yang tercatat mencakup autentikasi, CRUD operasional, verifikasi tugas (`verify`), manajemen admin (`create/update/deactivate/activate`), upload media (`upload_photo`, `upload_logo`), draft/publish profil (`save_draft`, `publish`), generate laporan (`generate_report`), dan penyesuaian progres (`adjust_progress`).
-- **Append-Only:** Tidak ada endpoint/UI untuk `UPDATE` atau `DELETE` pada `audit_logs`. Model `AuditLog` menolak update/delete dengan `LogicException`; Policy read-only; migration `2026_12_19_000006` menambahkan trigger database yang menolak `UPDATE`/`DELETE` langsung (SQLite `RAISE(ABORT)`, MySQL/MariaDB `SIGNAL SQLSTATE '45000'`). Insert tetap diizinkan.
+- **Audit Log:** Service `AuditLogService` (insert-only) mencatat `admin_id`, `role_name`, `action`, `module`, `target_id`, `old_values`, `new_values`, dan `created_at` ke tabel `audit_logs`. Aksi penting yang tercatat mencakup autentikasi, CRUD operasional, verifikasi tugas (`verify`), penolakan tugas (`reject`, modul `tasks`, menyimpan `rejection_reason` serta nilai sebelum/sesudah), manajemen admin (`create/update/deactivate/activate`), upload media (`upload_photo`, `upload_logo`), draft/publish profil (`save_draft`, `publish`), generate laporan (`generate_report`), dan penyesuaian progres (`adjust_progress`). Riwayat penolakan tugas disimpan append-only pada `audit_logs`; tidak ada kolom skema tambahan pada `tasks`.
+- **Append-Only:** Tidak ada endpoint/UI untuk `UPDATE` atau `DELETE` pada `audit_logs`. Model `AuditLog` menolak update/delete dengan `LogicException`; Policy read-only; migration `2026_12_19_000006` menambahkan trigger database yang menolak `UPDATE`/`DELETE` langsung (SQLite `RAISE(ABORT)`, MySQL/MariaDB `SIGNAL SQLSTATE '45000'`), sementara `INSERT` tetap diizinkan.
+- **Imutabilitas LPJ:** Migration `2026_12_19_000007` menambahkan trigger database yang menolak `UPDATE`/`DELETE` pada `lpj_documents` berstatus `verified` dan seluruh `lpj_document_versions`.
+- **Batasan Append-Only:** Trigger tidak mencegah `TRUNCATE TABLE`, tidak membatasi `INSERT` langsung, dan dapat dinonaktifkan/dihapus oleh DBA berhak istimewa. Perlindungan ini adalah kontrol aplikasi/database biasa; prosedur operasional dan backup tetap diperlukan (lihat `docs/deployment.md`).
 - **Keamanan:** Password di-hash menggunakan `Hash::make` (bcrypt default Laravel), proteksi CSRF aktif, rate limit login, validasi file ketat, path file privat diverifikasi tetap di dalam root storage (`PrivateFile::path`), dan data sensitif anggota (`nim`, `phone`, `email`, `full_bio`, `photo_path`) difilter di backend sebelum dikirim ke endpoint publik. Kebijakan publikasi profil organisasi memastikan `draft_payload` tidak pernah dikirim ke publik.
 - **Halaman/UI:** Frontend belum termasuk cakupan remediasi backend; endpoint tersedia untuk dikonsumsi UI pada fase frontend.
 
@@ -127,7 +147,7 @@ Struktur lapisan backend:
 
 - **Environment:** `.env` menyimpan konfigurasi `APP_ENV`, `DB_CONNECTION=mysql`, `DB_HOST`, `DB_DATABASE`, `SESSION_DRIVER=database` (atau `file`), dan `FILESYSTEM_DISK=local`. `.env` tidak diubah oleh remediasi backend.
 - **Deployment:** Aplikasi Laravel + asset hasil build `npm run build` (Vite) dijalankan pada web server (Nginx/Apache + PHP-FPM) dengan MySQL 8.0+. PHP 8.2+ dengan ekstensi `pdo_mysql`, `fileinfo`, `gd`, dan `zip` diperlukan untuk database, validasi file, gambar, dan ekspor XLSX/DOCX.
-- **Status Validasi Database:** Test suite memakai SQLite in-memory (aman, tidak menyentuh database pengguna). Environment development yang tersedia melaporkan **MariaDB 10.4.32**, bukan MySQL 8.0+, dan database tersebut belum menjalankan enam migration remediasi (`2026_12_19_000001`–`000006`). Validasi MySQL 8.0+ tetap menjadi blocker M12-03; jangan menjalankan migration pada database pengguna tanpa backup, persetujuan, dan verifikasi target.
+- **Status Validasi Database:** Test suite default memakai SQLite in-memory melalui `phpunit.xml` (aman, tidak menyentuh database pengguna); override environment shell tetap dimungkinkan untuk smoke test opt-in. Environment development yang tersedia melaporkan **MariaDB 10.4.32**, bukan MySQL 8.0+, dan database tersebut belum menjalankan tujuh migration remediasi (`2026_12_19_000001`–`000007`). Validasi MySQL 8.0+ tetap menjadi blocker M12-03; jangan menjalankan migration pada database pengguna tanpa backup, persetujuan, dan verifikasi target. Runbook rollback, backup, hak akses, backfill, dan checklist staging MySQL 8 ada di `docs/deployment.md`.
 - **Dependency Ekspor:** `composer.json`/`composer.lock` mencantumkan `dompdf/dompdf` v3.1.6, `phpoffice/phpspreadsheet` v5.13.0, dan `phpoffice/phpword` v1.4.0; audit Composer tidak melaporkan advisory pada instalasi terverifikasi.
 
 ---

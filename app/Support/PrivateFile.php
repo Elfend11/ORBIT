@@ -71,6 +71,55 @@ class PrivateFile
     }
 
     /**
+     * Delete a stored private file only after canonical containment validation.
+     *
+     * When an allowed directory is supplied, the resolved file must also stay
+     * inside that directory. Unverifiable, missing, non-file, or escaping paths
+     * are never deleted.
+     */
+    public static function delete(string $path, ?string $allowedDirectory = null): bool
+    {
+        if (! self::isSafeRelativePath($path)) {
+            return false;
+        }
+
+        $disk = Storage::disk('local');
+        $root = realpath($disk->path(''));
+
+        if ($root === false) {
+            return false;
+        }
+
+        $allowedRoot = $root;
+        if ($allowedDirectory !== null) {
+            $allowedDirectory = trim($allowedDirectory, '/');
+            if (! self::isSafeRelativePath($allowedDirectory)) {
+                return false;
+            }
+
+            $allowedRoot = realpath($disk->path($allowedDirectory));
+            if ($allowedRoot === false || ! self::isContained($root, $allowedRoot)) {
+                return false;
+            }
+        }
+
+        $resolved = realpath($disk->path($path));
+        if ($resolved === false || ! is_file($resolved) || ! self::isContained($root, $resolved)) {
+            return false;
+        }
+
+        if ($allowedDirectory !== null && ! self::isContained($allowedRoot, $resolved)) {
+            return false;
+        }
+
+        try {
+            return (bool) $disk->delete($path);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /**
      * Produce a safe client-facing filename for Content-Disposition.
      */
     public static function downloadName(string $name, string $fallback = 'download'): string
@@ -80,5 +129,37 @@ class PrivateFile
         $name = trim($name);
 
         return $name !== '' ? $name : $fallback;
+    }
+
+    private static function isSafeRelativePath(string $path): bool
+    {
+        if ($path === '' || str_contains($path, "\0") || str_contains($path, '\\') || str_contains($path, ':')) {
+            return false;
+        }
+
+        if (str_starts_with($path, '/')) {
+            return false;
+        }
+
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '' || $segment === '.' || $segment === '..') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static function isContained(string $root, string $target): bool
+    {
+        $base = rtrim($root, DIRECTORY_SEPARATOR);
+        $target = rtrim($target, DIRECTORY_SEPARATOR);
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            $base = strtolower($base);
+            $target = strtolower($target);
+        }
+
+        return $target !== $base && str_starts_with($target, $base . DIRECTORY_SEPARATOR);
     }
 }

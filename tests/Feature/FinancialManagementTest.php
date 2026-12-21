@@ -511,4 +511,122 @@ class FinancialManagementTest extends TestCase
             'type' => 'income',
         ]);
     }
+
+    public function test_unused_category_type_can_change_and_used_category_change_returns_422_message(): void
+    {
+        $this->actingAs($this->sekretaris);
+
+        $unused = FinancialCategory::create(['name' => 'Kategori Belum Dipakai', 'type' => 'income']);
+        $this->putJson("/internal/finance/categories/{$unused->id}", [
+            'name' => 'Kategori Belum Dipakai',
+            'type' => 'expense',
+        ])->assertOk()->assertJsonPath('data.type', 'expense');
+
+        $this->assertDatabaseHas('financial_categories', [
+            'id' => $unused->id,
+            'type' => 'expense',
+        ]);
+
+        $used = FinancialCategory::create(['name' => 'Kategori Sudah Dipakai', 'type' => 'income']);
+        FinancialTransaction::create([
+            'category_id' => $used->id,
+            'type' => 'income',
+            'amount' => 50000,
+            'transaction_date' => '2026-12-01',
+            'description' => 'Transaksi kategori terpakai',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $this->putJson("/internal/finance/categories/{$used->id}", [
+            'name' => 'Kategori Sudah Dipakai',
+            'type' => 'expense',
+        ])->assertStatus(422)
+            ->assertJsonPath('message', 'Tipe kategori tidak dapat diubah karena sudah digunakan oleh transaksi yang ada.');
+
+        $this->assertDatabaseHas('financial_categories', [
+            'id' => $used->id,
+            'type' => 'income',
+        ]);
+    }
+
+    public function test_transaction_creation_maps_category_type_race_to_422(): void
+    {
+        $this->actingAs($this->sekretaris);
+        $category = FinancialCategory::create(['name' => 'Kategori Race Store', 'type' => 'income']);
+
+        $mutated = false;
+        FinancialCategory::retrieved(function (FinancialCategory $retrieved) use (&$mutated): void {
+            if (! $mutated) {
+                $mutated = true;
+                FinancialCategory::withoutEvents(function () use ($retrieved): void {
+                    FinancialCategory::query()->whereKey($retrieved->id)->update(['type' => 'expense']);
+                });
+            }
+        });
+
+        try {
+            $this->postJson('/internal/finance/transactions', [
+                'category_id' => $category->id,
+                'type' => 'income',
+                'amount' => 25000,
+                'transaction_date' => '2026-12-01',
+                'description' => 'Race kategori saat create',
+            ])->assertStatus(422)
+                ->assertJsonPath('message', 'Kategori tidak sesuai dengan jenis transaksi.');
+        } finally {
+            FinancialCategory::flushEventListeners();
+        }
+
+        $this->assertTrue($mutated);
+        $this->assertDatabaseCount('financial_transactions', 0);
+        $this->assertDatabaseCount('audit_logs', 0);
+        $this->assertDatabaseHas('financial_categories', [
+            'id' => $category->id,
+            'type' => 'expense',
+        ]);
+    }
+
+    public function test_transaction_update_maps_category_type_race_to_422(): void
+    {
+        $this->actingAs($this->sekretaris);
+        $category = FinancialCategory::create(['name' => 'Kategori Race Update', 'type' => 'income']);
+        $transaction = FinancialTransaction::create([
+            'category_id' => $category->id,
+            'type' => 'income',
+            'amount' => 30000,
+            'transaction_date' => '2026-12-01',
+            'description' => 'Deskripsi awal',
+            'created_by' => $this->sekretaris->id,
+        ]);
+
+        $mutated = false;
+        FinancialCategory::retrieved(function (FinancialCategory $retrieved) use (&$mutated): void {
+            if (! $mutated) {
+                $mutated = true;
+                FinancialCategory::withoutEvents(function () use ($retrieved): void {
+                    FinancialCategory::query()->whereKey($retrieved->id)->update(['type' => 'expense']);
+                });
+            }
+        });
+
+        try {
+            $this->putJson("/internal/finance/transactions/{$transaction->id}", [
+                'description' => 'Deskripsi setelah race',
+            ])->assertStatus(422)
+                ->assertJsonPath('message', 'Kategori tidak sesuai dengan jenis transaksi.');
+        } finally {
+            FinancialCategory::flushEventListeners();
+        }
+
+        $this->assertTrue($mutated);
+        $this->assertDatabaseHas('financial_transactions', [
+            'id' => $transaction->id,
+            'description' => 'Deskripsi awal',
+        ]);
+        $this->assertDatabaseCount('audit_logs', 0);
+        $this->assertDatabaseHas('financial_categories', [
+            'id' => $category->id,
+            'type' => 'expense',
+        ]);
+    }
 }

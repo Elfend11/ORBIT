@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Models\Admin;
 use App\Models\OrganizationProfile;
+use App\Support\PrivateFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class OrganizationProfileService
@@ -134,9 +134,8 @@ class OrganizationProfileService
             return $profile->fresh(['updater:id,name', 'publisher:id,name'])->makeVisible('draft_payload');
         });
 
-        if ($oldPublishedLogo && $oldPublishedLogo !== $newPublishedLogo
-            && str_starts_with($oldPublishedLogo, 'organization/')) {
-            Storage::disk('local')->delete($oldPublishedLogo);
+        if ($oldPublishedLogo && $oldPublishedLogo !== $newPublishedLogo) {
+            PrivateFile::delete($oldPublishedLogo, 'organization');
         }
 
         return $profile;

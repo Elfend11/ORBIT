@@ -31,14 +31,34 @@ return new class extends Migration
     public function down(): void
     {
         $reviewedCount = DB::table('lpj_documents')
-            ->where('verification_status', 'reviewed')
+            ->where(function ($query) {
+                $query->where('verification_status', 'reviewed')
+                    ->orWhereNotNull('reviewed_at')
+                    ->orWhereNotNull('reviewed_by');
+            })
             ->count();
 
         if ($reviewedCount > 0) {
             throw new \RuntimeException(
                 'Rollback migration 2026_12_19_000002 dibatalkan: masih ada '
                 . $reviewedCount
-                . ' dokumen LPJ berstatus reviewed. Selesaikan atau arsipkan data tersebut secara manual sebelum rollback agar tidak terjadi kehilangan data.'
+                . ' dokumen LPJ dengan status/metadata reviewed. Selesaikan atau arsipkan data tersebut secara manual sebelum rollback agar tidak terjadi kehilangan data.'
+            );
+        }
+
+        $rejectedMetadataCount = DB::table('lpj_documents')
+            ->where(function ($query) {
+                $query->whereNotNull('rejection_reason')
+                    ->orWhereNotNull('rejected_at')
+                    ->orWhereNotNull('rejected_by');
+            })
+            ->count();
+
+        if ($rejectedMetadataCount > 0) {
+            throw new \RuntimeException(
+                'Rollback migration 2026_12_19_000002 dibatalkan: masih ada '
+                . $rejectedMetadataCount
+                . ' dokumen LPJ dengan metadata penolakan. Ekspor atau arsipkan metadata tersebut secara manual sebelum rollback agar tidak terjadi kehilangan data.'
             );
         }
 

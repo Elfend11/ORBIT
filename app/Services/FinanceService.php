@@ -11,7 +11,6 @@ use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class FinanceService
@@ -54,35 +53,39 @@ class FinanceService
     public function updateCategory(FinancialCategory $category, array $data, Admin $admin): FinancialCategory
     {
         return DB::transaction(function () use ($category, $data, $admin) {
-            if (isset($data['type']) && $data['type'] !== $category->type && $category->transactions()->exists()) {
+            $locked = FinancialCategory::query()->whereKey($category->id)->lockForUpdate()->firstOrFail();
+
+            if (isset($data['type']) && $data['type'] !== $locked->type && $locked->transactions()->exists()) {
                 throw new RuntimeException('Tipe kategori tidak dapat diubah karena sudah digunakan oleh transaksi yang ada.');
             }
 
-            $old = $category->toArray();
-            $category->update($data);
+            $old = $locked->toArray();
+            $locked->update($data);
 
             $this->auditLogService->record(
                 $admin,
                 'update',
                 'financial_categories',
-                $category->id,
+                $locked->id,
                 $old,
-                $category->fresh()->toArray()
+                $locked->fresh()->toArray()
             );
 
-            return $category->fresh();
+            return $locked->fresh();
         });
     }
 
     public function deleteCategory(FinancialCategory $category, Admin $admin): void
     {
-        if ($category->transactions()->exists()) {
-            throw new RuntimeException('Kategori tidak dapat dihapus karena sudah digunakan oleh transaksi.');
-        }
-
         DB::transaction(function () use ($category, $admin) {
-            $old = $category->toArray();
-            $category->delete();
+            $locked = FinancialCategory::query()->whereKey($category->id)->lockForUpdate()->firstOrFail();
+
+            if ($locked->transactions()->exists()) {
+                throw new RuntimeException('Kategori tidak dapat dihapus karena sudah digunakan oleh transaksi.');
+            }
+
+            $old = $locked->toArray();
+            $locked->delete();
 
             $this->auditLogService->record(
                 $admin,
@@ -118,9 +121,9 @@ class FinanceService
 
     public function createTransaction(array $data, Admin $admin): FinancialTransaction
     {
-        $this->assertCategoryMatchesType((int) $data['category_id'], $data['type']);
-
         return DB::transaction(function () use ($data, $admin) {
+            $this->assertCategoryMatchesType((int) $data['category_id'], $data['type'], true);
+
             $transaction = FinancialTransaction::create([
                 ...$data,
                 'created_by' => $admin->id,
@@ -141,24 +144,25 @@ class FinanceService
 
     public function updateTransaction(FinancialTransaction $transaction, array $data, Admin $admin): FinancialTransaction
     {
-        $type = $data['type'] ?? $transaction->type;
-        $categoryId = (int) ($data['category_id'] ?? $transaction->category_id);
-        $this->assertCategoryMatchesType($categoryId, $type);
-
         return DB::transaction(function () use ($transaction, $data, $admin) {
-            $old = $transaction->toArray();
-            $transaction->update($data);
+            $locked = FinancialTransaction::query()->whereKey($transaction->id)->lockForUpdate()->firstOrFail();
+            $type = $data['type'] ?? $locked->type;
+            $categoryId = (int) ($data['category_id'] ?? $locked->category_id);
+            $this->assertCategoryMatchesType($categoryId, $type, true);
+
+            $old = $locked->toArray();
+            $locked->update($data);
 
             $this->auditLogService->record(
                 $admin,
                 'update',
                 'financial_transactions',
-                $transaction->id,
+                $locked->id,
                 $old,
-                $transaction->fresh()->toArray()
+                $locked->fresh()->toArray()
             );
 
-            return $transaction->fresh(['category:id,name,type', 'activity:id,title', 'creator:id,name', 'attachments']);
+            return $locked->fresh(['category:id,name,type', 'activity:id,title', 'creator:id,name', 'attachments']);
         });
     }
 
@@ -216,7 +220,7 @@ class FinanceService
                 return $attachment;
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'finance');
             throw $e;
         }
     }
@@ -326,9 +330,14 @@ class FinanceService
         ];
     }
 
-    private function assertCategoryMatchesType(int $categoryId, string $type): void
+    private function assertCategoryMatchesType(int $categoryId, string $type, bool $lock = false): void
     {
-        $category = FinancialCategory::find($categoryId);
+        $query = FinancialCategory::query()->whereKey($categoryId);
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        $category = $query->first();
         if (! $category) {
             throw new RuntimeException('Kategori keuangan tidak ditemukan.');
         }
@@ -345,7 +354,7 @@ class FinanceService
     {
         foreach ($paths as $path) {
             if ($path) {
-                Storage::disk('local')->delete($path);
+                PrivateFile::delete($path, 'finance');
             }
         }
     }

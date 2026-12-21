@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Internal\AdminFilterRequest;
 use App\Http\Requests\Internal\StoreAdminRequest;
 use App\Http\Requests\Internal\UpdateAdminRequest;
 use App\Models\Admin;
@@ -17,16 +18,11 @@ class AdminController extends Controller
     {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(AdminFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', Admin::class);
 
-        $filters = $request->validate([
-            'role' => ['nullable', 'in:ketua,sekretaris'],
-            'is_active' => ['nullable', 'boolean'],
-            'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
+        $filters = $request->validated();
 
         return response()->json($this->adminService->list([
             'role' => $filters['role'] ?? null,

@@ -8,7 +8,6 @@ use App\Models\OrganizationProfile;
 use App\Support\PrivateFile;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
 class MediaService
@@ -46,12 +45,12 @@ class MediaService
                 return $fresh->load(['division', 'position', 'publication']);
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($newPath);
+            PrivateFile::delete($newPath, 'members/photos');
             throw $e;
         }
 
         if ($oldPath && $oldPath !== $newPath) {
-            $this->deleteSafeFile($oldPath, 'members/photos/');
+            PrivateFile::delete($oldPath, 'members/photos');
         }
 
         return $member;
@@ -88,12 +87,12 @@ class MediaService
                 return $profile->fresh(['updater:id,name', 'publisher:id,name'])->makeVisible('draft_payload');
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($newPath);
+            PrivateFile::delete($newPath, 'organization/logo');
             throw $e;
         }
 
         if ($oldDraftPath && $oldDraftPath !== $newPath) {
-            $this->deleteSafeFile($oldDraftPath, 'organization/logo/');
+            PrivateFile::delete($oldDraftPath, 'organization/logo');
         }
 
         return $profile;
@@ -109,14 +108,5 @@ class MediaService
         }
 
         return PrivateFile::storeUploadedFile($file, $directory, $extension);
-    }
-
-    private function deleteSafeFile(?string $path, string $requiredPrefix): void
-    {
-        if (! $path || ! str_starts_with($path, $requiredPrefix)) {
-            return;
-        }
-
-        Storage::disk('local')->delete($path);
     }
 }

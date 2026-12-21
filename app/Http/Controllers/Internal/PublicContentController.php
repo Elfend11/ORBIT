@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\PublicContent\PublicContentFilterRequest;
 use App\Http\Requests\PublicContent\PublicContentRequest;
 use App\Http\Requests\PublicContent\PublicContentUpdateRequest;
 use App\Models\PublicContent;
@@ -16,14 +17,16 @@ class PublicContentController extends Controller
     {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(PublicContentFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', PublicContent::class);
 
+        $filters = $request->validated();
+
         return response()->json($this->publicContentService->list([
-            'status' => $request->string('status')->toString() ?: null,
-            'search' => $request->string('search')->toString() ?: null,
-            'per_page' => $request->integer('per_page', 15),
+            'status' => $filters['status'] ?? null,
+            'search' => $filters['search'] ?? null,
+            'per_page' => $filters['per_page'] ?? 15,
         ]));
     }
 

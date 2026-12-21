@@ -4,13 +4,16 @@ namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Finance\AttachmentRequest;
+use App\Http\Requests\Finance\CategoryFilterRequest;
 use App\Http\Requests\Finance\CategoryRequest;
+use App\Http\Requests\Finance\SummaryFilterRequest;
+use App\Http\Requests\Finance\TransactionFilterRequest;
 use App\Http\Requests\Finance\TransactionRequest;
 use App\Models\FinancialAttachment;
 use App\Models\FinancialCategory;
 use App\Models\FinancialTransaction;
-use App\Support\PrivateFile;
 use App\Services\FinanceService;
+use App\Support\PrivateFile;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -22,15 +25,11 @@ class FinanceController extends Controller
     {
     }
 
-    public function categories(Request $request): JsonResponse
+    public function categories(CategoryFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', FinancialCategory::class);
 
-        $filters = $request->validate([
-            'type' => ['nullable', 'in:income,expense'],
-            'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
+        $filters = $request->validated();
 
         return response()->json($this->financeService->listCategories([
             'type' => $filters['type'] ?? null,
@@ -81,28 +80,32 @@ class FinanceController extends Controller
         return response()->json(['message' => 'Kategori keuangan dihapus.']);
     }
 
-    public function transactions(Request $request): JsonResponse
+    public function transactions(TransactionFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', FinancialTransaction::class);
 
-        $filters = $request->validate([
-            'type' => ['nullable', 'in:income,expense'],
-            'category_id' => ['nullable', 'integer', 'exists:financial_categories,id'],
-            'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
-            'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
-            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
-            'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
+        $filters = $request->validated();
 
-        return response()->json($this->financeService->listTransactions($this->transactionFilters($filters)));
+        return response()->json($this->financeService->listTransactions([
+            'type' => $filters['type'] ?? null,
+            'category_id' => $filters['category_id'] ?? null,
+            'activity_id' => $filters['activity_id'] ?? null,
+            'date_from' => $filters['date_from'] ?? null,
+            'date_to' => $filters['date_to'] ?? null,
+            'search' => $filters['search'] ?? null,
+            'per_page' => $filters['per_page'] ?? 15,
+        ]));
     }
 
     public function storeTransaction(TransactionRequest $request): JsonResponse
     {
         $this->authorize('create', FinancialTransaction::class);
 
-        $transaction = $this->financeService->createTransaction($request->safe()->all(), $request->user());
+        try {
+            $transaction = $this->financeService->createTransaction($request->safe()->all(), $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Transaksi keuangan berhasil dicatat.',
@@ -123,11 +126,15 @@ class FinanceController extends Controller
     {
         $this->authorize('update', $financialTransaction);
 
-        $transaction = $this->financeService->updateTransaction(
-            $financialTransaction,
-            $request->safe()->all(),
-            $request->user()
-        );
+        try {
+            $transaction = $this->financeService->updateTransaction(
+                $financialTransaction,
+                $request->safe()->all(),
+                $request->user()
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Transaksi keuangan berhasil diperbarui.',
@@ -148,11 +155,15 @@ class FinanceController extends Controller
     {
         $this->authorize('create', FinancialAttachment::class);
 
-        $attachment = $this->financeService->storeAttachment(
-            $financialTransaction,
-            $request->file('attachment'),
-            $request->user()
-        );
+        try {
+            $attachment = $this->financeService->storeAttachment(
+                $financialTransaction,
+                $request->file('attachment'),
+                $request->user()
+            );
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Lampiran bukti transaksi berhasil diunggah.',
@@ -178,16 +189,11 @@ class FinanceController extends Controller
         return response()->json(['message' => 'Lampiran bukti transaksi dihapus.']);
     }
 
-    public function summary(Request $request): JsonResponse
+    public function summary(SummaryFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', FinancialTransaction::class);
 
-        $filters = $request->validate([
-            'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
-            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
-            'category_id' => ['nullable', 'integer', 'exists:financial_categories,id'],
-            'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
-        ]);
+        $filters = $request->validated();
 
         return response()->json($this->financeService->summary([
             'date_from' => $filters['date_from'] ?? null,
@@ -195,18 +201,5 @@ class FinanceController extends Controller
             'category_id' => $filters['category_id'] ?? null,
             'activity_id' => $filters['activity_id'] ?? null,
         ]));
-    }
-
-    private function transactionFilters(array $filters): array
-    {
-        return [
-            'type' => $filters['type'] ?? null,
-            'category_id' => $filters['category_id'] ?? null,
-            'activity_id' => $filters['activity_id'] ?? null,
-            'date_from' => $filters['date_from'] ?? null,
-            'date_to' => $filters['date_to'] ?? null,
-            'search' => $filters['search'] ?? null,
-            'per_page' => $filters['per_page'] ?? 15,
-        ];
     }
 }

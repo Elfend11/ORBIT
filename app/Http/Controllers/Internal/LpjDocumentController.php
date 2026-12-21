@@ -3,11 +3,17 @@
 namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Lpj\LpjDocumentFileRequest;
+use App\Http\Requests\Lpj\LpjDocumentFilterRequest;
+use App\Http\Requests\Lpj\RejectLpjDocumentRequest;
+use App\Http\Requests\Lpj\StoreLpjDocumentRequest;
+use App\Http\Requests\Lpj\UpdateLpjExtractionRequest;
 use App\Models\LpjDocument;
-use App\Support\PrivateFile;
 use App\Services\LpjService;
+use App\Support\PrivateFile;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class LpjDocumentController extends Controller
@@ -16,36 +22,24 @@ class LpjDocumentController extends Controller
     {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(LpjDocumentFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', LpjDocument::class);
 
-        $filters = $request->validate([
-            'activity_id' => ['nullable', 'integer', 'exists:activities,id'],
-            'status' => ['nullable', 'in:uploaded,extracted,reviewed,verified,rejected'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
-
-        $documents = LpjDocument::query()
-            ->with(['activity:id,title,work_program_id', 'uploader:id,name', 'extraction:id,lpj_document_id,verified_by,verified_at'])
-            ->when($filters['activity_id'] ?? null, fn ($q, $activityId) => $q->where('activity_id', $activityId))
-            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('verification_status', $status))
-            ->latest('id')
-            ->paginate($filters['per_page'] ?? 15);
-
-        return response()->json($documents);
+        return response()->json($this->lpjService->list($request->validated()));
     }
 
-    public function store(Request $request): JsonResponse
+    public function store(StoreLpjDocumentRequest $request): JsonResponse
     {
         $this->authorize('create', LpjDocument::class);
 
-        $validated = $request->validate([
-            'activity_id' => ['required', 'integer', 'exists:activities,id'],
-            'document' => ['required', 'file', 'mimes:pdf,doc,docx', 'mimetypes:application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'max:10240'],
-        ]);
+        $validated = $request->validated();
 
-        $document = $this->lpjService->store($validated['document'], (int) $validated['activity_id'], $request->user());
+        try {
+            $document = $this->lpjService->store($validated['document'], (int) $validated['activity_id'], $request->user());
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Dokumen LPJ berhasil diunggah.',
@@ -98,31 +92,13 @@ class LpjDocumentController extends Controller
         ]);
     }
 
-    public function updateExtraction(Request $request, LpjDocument $lpjDocument): JsonResponse
+    public function updateExtraction(UpdateLpjExtractionRequest $request, LpjDocument $lpjDocument): JsonResponse
     {
         $this->authorize('update', $lpjDocument);
 
-        $validated = $request->validate([
-            'activity_title' => ['nullable', 'string', 'max:255'],
-            'activity_date' => ['nullable', 'string', 'max:100'],
-            'location' => ['nullable', 'string', 'max:255'],
-            'responsible_person' => ['nullable', 'string', 'max:150'],
-            'implementation_results' => ['nullable', 'string'],
-            'obstacles' => ['nullable', 'string'],
-            'solutions' => ['nullable', 'string'],
-            'evaluation_recommendations' => ['nullable', 'string'],
-            'committee_members' => ['nullable', 'array'],
-            'committee_members.*.member_name' => ['required_with:committee_members', 'string', 'max:150'],
-            'committee_members.*.role_name' => ['nullable', 'string', 'max:100'],
-            'financial_items' => ['nullable', 'array'],
-            'financial_items.*.type' => ['required_with:financial_items', 'string', 'in:income,expense'],
-            'financial_items.*.description' => ['required_with:financial_items', 'string', 'max:255'],
-            'financial_items.*.amount' => ['required_with:financial_items', 'numeric', 'min:0'],
-        ]);
-
         try {
-            $extraction = $this->lpjService->updateExtraction($lpjDocument, $validated, $request->user());
-        } catch (\RuntimeException $e) {
+            $extraction = $this->lpjService->updateExtraction($lpjDocument, $request->validated(), $request->user());
+        } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
@@ -138,7 +114,7 @@ class LpjDocumentController extends Controller
 
         try {
             $document = $this->lpjService->verify($lpjDocument, $request->user());
-        } catch (\RuntimeException $e) {
+        } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
@@ -148,17 +124,13 @@ class LpjDocumentController extends Controller
         ]);
     }
 
-    public function reject(Request $request, LpjDocument $lpjDocument): JsonResponse
+    public function reject(RejectLpjDocumentRequest $request, LpjDocument $lpjDocument): JsonResponse
     {
         $this->authorize('update', $lpjDocument);
 
-        $validated = $request->validate([
-            'reason' => ['required', 'string', 'max:1000'],
-        ]);
-
         try {
-            $document = $this->lpjService->reject($lpjDocument, $validated['reason'], $request->user());
-        } catch (\RuntimeException $e) {
+            $document = $this->lpjService->reject($lpjDocument, $request->validated('reason'), $request->user());
+        } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
@@ -168,17 +140,13 @@ class LpjDocumentController extends Controller
         ]);
     }
 
-    public function reupload(Request $request, LpjDocument $lpjDocument): JsonResponse
+    public function reupload(LpjDocumentFileRequest $request, LpjDocument $lpjDocument): JsonResponse
     {
         $this->authorize('update', $lpjDocument);
 
-        $validated = $request->validate([
-            'document' => ['required', 'file', 'mimes:pdf,doc,docx', 'mimetypes:application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'max:10240'],
-        ]);
-
         try {
-            $document = $this->lpjService->reupload($lpjDocument, $validated['document'], $request->user());
-        } catch (\RuntimeException $e) {
+            $document = $this->lpjService->reupload($lpjDocument, $request->validated('document'), $request->user());
+        } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 
@@ -188,17 +156,13 @@ class LpjDocumentController extends Controller
         ]);
     }
 
-    public function revise(Request $request, LpjDocument $lpjDocument): JsonResponse
+    public function revise(LpjDocumentFileRequest $request, LpjDocument $lpjDocument): JsonResponse
     {
         $this->authorize('update', $lpjDocument);
 
-        $validated = $request->validate([
-            'document' => ['required', 'file', 'mimes:pdf,doc,docx', 'mimetypes:application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'max:10240'],
-        ]);
-
         try {
-            $revision = $this->lpjService->revise($lpjDocument, $validated['document'], $request->user());
-        } catch (\RuntimeException $e) {
+            $revision = $this->lpjService->revise($lpjDocument, $request->validated('document'), $request->user());
+        } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
 

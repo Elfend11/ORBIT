@@ -382,6 +382,68 @@ class QualityAssuranceTest extends TestCase
         $this->assertSame('laporan-final.pdf', PrivateFile::downloadName("laporan\0-final.pdf"));
     }
 
+    public function test_private_file_delete_enforces_canonical_containment(): void
+    {
+        Storage::fake('local');
+
+        Storage::disk('local')->put('members/photos/2026/12/foto.jpg', 'foto');
+        Storage::disk('local')->put('members/photos-other/foto.jpg', 'tetangga');
+        Storage::disk('local')->put('finance/2026/12/bukti.pdf', 'bukti');
+        Storage::disk('local')->put('organization/logo/2026/12/logo.png', 'logo');
+
+        $this->assertTrue(PrivateFile::delete('members/photos/2026/12/foto.jpg', 'members/photos'));
+        Storage::disk('local')->assertMissing('members/photos/2026/12/foto.jpg');
+
+        // Prefix collisions must not allow deleting a sibling directory.
+        $this->assertFalse(PrivateFile::delete('members/photos-other/foto.jpg', 'members/photos'));
+        Storage::disk('local')->assertExists('members/photos-other/foto.jpg');
+
+        $unsafePaths = [
+            '../finance/2026/12/bukti.pdf',
+            'finance/../../finance/2026/12/bukti.pdf',
+            'finance/./2026/12/bukti.pdf',
+            'finance//2026/12/bukti.pdf',
+            '/finance/2026/12/bukti.pdf',
+            'finance\\2026\\12\\bukti.pdf',
+            "finance/2026/12/bukti.pdf\0.pdf",
+            'C:/finance/2026/12/bukti.pdf',
+            'finance/2026/12/tidak-ada.pdf',
+            'finance/2026/12',
+        ];
+
+        foreach ($unsafePaths as $unsafePath) {
+            $this->assertFalse(
+                PrivateFile::delete($unsafePath, 'finance'),
+                "Path must be rejected: {$unsafePath}"
+            );
+        }
+
+        Storage::disk('local')->assertExists('finance/2026/12/bukti.pdf');
+
+        // File resolves inside root but outside the allowed directory.
+        $this->assertFalse(PrivateFile::delete('organization/logo/2026/12/logo.png', 'organization/other'));
+        $this->assertFalse(PrivateFile::delete('organization/logo/2026/12/logo.png', 'missing-directory'));
+        Storage::disk('local')->assertExists('organization/logo/2026/12/logo.png');
+
+        // Without an allowed directory, canonical root containment still applies.
+        $this->assertTrue(PrivateFile::delete('finance/2026/12/bukti.pdf'));
+        Storage::disk('local')->assertMissing('finance/2026/12/bukti.pdf');
+
+        $outsideFile = tempnam(sys_get_temp_dir(), 'orbit_outside_');
+        $this->assertIsString($outsideFile);
+        file_put_contents($outsideFile, 'rahasia');
+        $linkPath = Storage::disk('local')->path('finance/escape.pdf');
+        @unlink($linkPath);
+
+        if (@symlink($outsideFile, $linkPath)) {
+            $this->assertFalse(PrivateFile::delete('finance/escape.pdf', 'finance'));
+            $this->assertFileExists($outsideFile);
+            @unlink($linkPath);
+        }
+
+        @unlink($outsideFile);
+    }
+
     public function test_audit_policies_are_registered_and_remain_read_only(): void
     {
         $this->assertInstanceOf(AuditLogPolicy::class, Gate::getPolicyFor(AuditLog::class));

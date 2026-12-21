@@ -73,7 +73,7 @@ class TaskService
     public function verify(Task $task, Admin $admin): Task
     {
         return DB::transaction(function () use ($task, $admin) {
-            $fresh = Task::query()->findOrFail($task->id);
+            $fresh = Task::query()->whereKey($task->id)->lockForUpdate()->firstOrFail();
 
             if ($fresh->status !== 'Menunggu Verifikasi') {
                 throw new RuntimeException('Tugas hanya dapat diverifikasi dari status Menunggu Verifikasi.');
@@ -88,6 +88,37 @@ class TaskService
 
             $this->progressService->recalculate($fresh->workProgram);
             $this->auditLogService->record($admin, 'verify', 'tasks', $fresh->id, $old, $fresh->fresh()->toArray());
+
+            return $fresh->fresh()->load(['members:id,full_name', 'verifier:id,name']);
+        });
+    }
+
+    public function reject(Task $task, string $reason, Admin $admin): Task
+    {
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw new RuntimeException('Alasan penolakan wajib diisi.');
+        }
+
+        return DB::transaction(function () use ($task, $reason, $admin) {
+            $fresh = Task::query()->whereKey($task->id)->lockForUpdate()->firstOrFail();
+
+            if ($fresh->status !== 'Menunggu Verifikasi') {
+                throw new RuntimeException('Tugas hanya dapat ditolak dari status Menunggu Verifikasi.');
+            }
+
+            $old = $fresh->toArray();
+            $fresh->update([
+                'status' => 'Sedang Dikerjakan',
+                'verified_at' => null,
+                'verified_by' => null,
+            ]);
+
+            $this->progressService->recalculate($fresh->workProgram);
+
+            $new = $fresh->fresh()->toArray();
+            $new['rejection_reason'] = $reason;
+            $this->auditLogService->record($admin, 'reject', 'tasks', $fresh->id, $old, $new);
 
             return $fresh->fresh()->load(['members:id,full_name', 'verifier:id,name']);
         });

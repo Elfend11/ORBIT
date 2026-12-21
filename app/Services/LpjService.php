@@ -6,11 +6,12 @@ use App\Models\Admin;
 use App\Models\LpjDocument;
 use App\Models\LpjDocumentVersion;
 use App\Models\LpjExtraction;
+use App\Support\LpjFileFormat;
 use App\Support\PrivateFile;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Smalot\PdfParser\Parser as PdfParser;
@@ -22,9 +23,19 @@ class LpjService
     {
     }
 
+    public function list(array $filters = []): LengthAwarePaginator
+    {
+        return LpjDocument::query()
+            ->with(['activity:id,title,work_program_id', 'uploader:id,name', 'extraction:id,lpj_document_id,verified_by,verified_at'])
+            ->when($filters['activity_id'] ?? null, fn ($q, $activityId) => $q->where('activity_id', $activityId))
+            ->when($filters['status'] ?? null, fn ($q, $status) => $q->where('verification_status', $status))
+            ->latest('id')
+            ->paginate((int) ($filters['per_page'] ?? 15));
+    }
+
     public function store(UploadedFile $file, int $activityId, Admin $admin): LpjDocument
     {
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = LpjFileFormat::assertSupportedFile($file);
         $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
 
         try {
@@ -64,7 +75,7 @@ class LpjService
                 return $document;
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'lpj');
             throw $e;
         }
     }
@@ -306,7 +317,7 @@ class LpjService
             throw new RuntimeException('Hanya dokumen berstatus ditolak yang dapat diunggah ulang.');
         }
 
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = LpjFileFormat::assertSupportedFile($file);
         $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
 
         try {
@@ -368,7 +379,7 @@ class LpjService
                 return $locked->fresh(['activity:id,title', 'uploader:id,name']);
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'lpj');
             throw $e;
         }
     }
@@ -379,7 +390,7 @@ class LpjService
             throw new RuntimeException('Revisi pasca-verifikasi hanya dapat dibuat dari dokumen yang sudah terverifikasi.');
         }
 
-        $extension = strtolower($file->getClientOriginalExtension());
+        $extension = LpjFileFormat::assertSupportedFile($file);
         $path = PrivateFile::storeUploadedFile($file, 'lpj', $extension);
 
         try {
@@ -436,7 +447,7 @@ class LpjService
                 return $revision->load(['activity:id,title', 'uploader:id,name', 'parentDocument:id,verification_status,revision_number']);
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'lpj');
 
             if ($e instanceof QueryException && $this->isUniqueConstraintViolation($e)) {
                 throw new RuntimeException('Revisi untuk dokumen terverifikasi ini sudah dibuat atau sedang diproses.', 0, $e);
@@ -458,7 +469,7 @@ class LpjService
 
     private function extractText(LpjDocument $document): string
     {
-        $fullPath = Storage::disk('local')->path($document->file_path);
+        $fullPath = PrivateFile::path($document->file_path);
 
         if (! is_file($fullPath)) {
             throw new RuntimeException('File LPJ tidak ditemukan di penyimpanan.');
@@ -467,7 +478,6 @@ class LpjService
         return match (strtolower($document->file_type)) {
             'pdf' => $this->extractPdfText($fullPath),
             'docx' => $this->extractDocxText($fullPath),
-            'doc' => $this->extractDocText($fullPath),
             default => throw new RuntimeException('Tipe file tidak didukung untuk ekstraksi.'),
         };
     }
@@ -508,24 +518,6 @@ class LpjService
 
         if ($text === '') {
             throw new RuntimeException('Ekstraksi DOCX tidak menghasilkan teks.');
-        }
-
-        return $text;
-    }
-
-    private function extractDocText(string $path): string
-    {
-        $content = file_get_contents($path);
-        if ($content === false) {
-            throw new RuntimeException('Dokumen DOC tidak dapat dibaca.');
-        }
-
-        $text = preg_replace('/[^\x09\x0A\x0D\x20-\x7E\x{00A0}-\x{00FF}]/u', ' ', $content) ?? '';
-        $text = preg_replace('/\s{2,}/', ' ', $text) ?? $text;
-        $text = trim($text);
-
-        if (strlen($text) < 20) {
-            throw new RuntimeException('Ekstraksi DOC (format lama) tidak didukung secara penuh. Gunakan PDF atau DOCX.');
         }
 
         return $text;

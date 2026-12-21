@@ -12,7 +12,6 @@ use App\Support\PrivateFile;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use InvalidArgumentException;
 use RuntimeException;
@@ -118,7 +117,7 @@ class ReportService
                 return $this->loadRelations($report);
             });
         } catch (\Throwable $e) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'reports');
             throw $e;
         }
     }
@@ -161,7 +160,7 @@ class ReportService
         });
 
         if ($path) {
-            Storage::disk('local')->delete($path);
+            PrivateFile::delete($path, 'reports');
         }
     }
 

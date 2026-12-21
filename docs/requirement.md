@@ -535,11 +535,15 @@ Selesai.
 
 FR-25 — Pembaruan Status Tugas
 
-Sekretaris memperbarui status tugas berdasarkan informasi perkembangan yang diterima dari anggota.
+Sekretaris memperbarui status tugas berdasarkan informasi perkembangan yang diterima dari anggota. Status tugas tetap terdiri atas empat nilai: Belum Dikerjakan, Sedang Dikerjakan, Menunggu Verifikasi, dan Selesai. Status Selesai tidak dapat ditetapkan langsung melalui pembuatan atau pembaruan tugas.
 
 FR-26 — Verifikasi Penyelesaian Tugas
 
-Sistem harus memungkinkan Sekretaris memverifikasi penyelesaian tugas sebelum status ditetapkan menjadi Selesai.
+Sistem harus memungkinkan Sekretaris memverifikasi penyelesaian tugas sebelum status ditetapkan menjadi Selesai. Verifikasi dan penolakan hanya dapat dilakukan oleh aktor yang diizinkan Policy (Sekretaris aktif) dari status Menunggu Verifikasi.
+
+FR-26A — Penolakan Verifikasi Tugas
+
+Sistem harus memungkinkan Sekretaris menolak tugas berstatus Menunggu Verifikasi dengan alasan penolakan wajib (tidak kosong, maksimal 1.000 karakter). Penolakan mengembalikan status tugas menjadi Sedang Dikerjakan, menghapus metadata verifikasi, menghitung ulang progres program kerja, dan mencatat riwayat penolakan (alasan, admin, waktu, status sebelum/sesudah) pada audit log append-only. Tugas yang ditolak dapat diperbaiki dan diajukan kembali ke Menunggu Verifikasi; tugas tidak pernah menjadi Selesai tanpa verifikasi Sekretaris.
 
 4.6 Manajemen Jadwal Kegiatan
 
@@ -609,7 +613,7 @@ Sistem harus dapat menampilkan progres otomatis dan progres hasil penyesuaian se
 
 FR-35 — Upload Dokumen LPJ
 
-Sistem harus memungkinkan Sekretaris mengunggah dokumen LPJ dalam format PDF atau Word.
+Sistem harus memungkinkan Sekretaris mengunggah dokumen LPJ hanya dalam format yang dapat divalidasi dan diproses ekstraksinya, yaitu PDF dan DOCX. Validasi wajib memeriksa kesesuaian ekstensi dan tipe MIME (PDF: `pdf` dengan `application/pdf`; DOCX: `docx` dengan `application/vnd.openxmlformats-officedocument.wordprocessingml.document`), menolak format lain termasuk `.doc` (Word 97-2003), file rusak/palsu, serta ukuran di atas 10 MB. Tidak ada format yang hanya didukung untuk penyimpanan tanpa ekstraksi.
 
 FR-36 — Pengaitan LPJ
 
@@ -665,7 +669,7 @@ Sistem hanya boleh menyimpan hasil ekstraksi sebagai data terverifikasi setelah 
 
 FR-43 — Status Ekstraksi
 
-Sistem harus membedakan dokumen yang belum diekstraksi, sedang diproses, menunggu peninjauan, dan telah dikonfirmasi.
+Sistem harus membedakan status dokumen LPJ: `uploaded` (belum diekstraksi), `extracted` (hasil ekstraksi tersedia dan menunggu peninjauan), `reviewed` (hasil ekstraksi telah dikoreksi), `verified` (telah dikonfirmasi dan immutable), dan `rejected` (ditolak dengan alasan wajib).
 
 Catatan: Metode dan teknologi ekstraksi dokumen belum ditentukan. Sistem harus tetap menyediakan proses peninjauan dan koreksi manusia.
 
@@ -871,7 +875,7 @@ Pembaruan status tugas dilakukan oleh Sekretaris berdasarkan informasi yang dite
 
 BR-08 — Verifikasi Tugas
 
-Tugas tidak dapat dinyatakan Selesai sebelum melalui verifikasi Sekretaris.
+Tugas tidak dapat dinyatakan Selesai sebelum melalui verifikasi Sekretaris. Penolakan verifikasi wajib memiliki alasan, mengembalikan tugas ke Sedang Dikerjakan, memungkinkan perbaikan dan pengajuan ulang, serta tercatat pada audit log append-only. Verifikasi dan penolakan hanya dapat dilakukan oleh aktor yang diizinkan Policy.
 
 BR-09 — Perhitungan Progres
 
@@ -887,7 +891,7 @@ Dokumen LPJ dikumpulkan anggota kepada Sekretaris melalui mekanisme di luar ORBI
 
 BR-12 — Upload LPJ
 
-Sekretaris menjadi pihak yang mengunggah dokumen LPJ ke ORBIT.
+Sekretaris menjadi pihak yang mengunggah dokumen LPJ ke ORBIT. Dokumen yang diterima hanya PDF dan DOCX yang dapat diproses ekstraksinya, dengan ekstensi dan tipe MIME yang sesuai serta ukuran maksimal 10 MB; format lain termasuk `.doc`, file rusak/palsu, dan ketidaksesuaian ekstensi-MIME ditolak.
 
 BR-13 — Verifikasi Ekstraksi
 
@@ -1041,6 +1045,10 @@ Sekretaris melihat daftar tugas.
 
 Sekretaris memperbarui status berdasarkan laporan anggota.
 
+Jika tugas diajukan untuk verifikasi, Sekretaris dapat memverifikasi atau menolaknya.
+
+Penolakan wajib disertai alasan dan mengembalikan status ke Sedang Dikerjakan agar tugas dapat diperbaiki dan diajukan kembali.
+
 Sistem menghitung progres otomatis.
 
 Jika diperlukan, Sekretaris melakukan penyesuaian manual.
@@ -1057,7 +1065,7 @@ Anggota menyerahkan dokumen LPJ kepada Sekretaris melalui mekanisme di luar sist
 
 Sekretaris membuka modul LPJ.
 
-Sekretaris mengunggah dokumen PDF atau Word.
+Sekretaris mengunggah dokumen PDF atau DOCX yang ekstensi dan tipe MIME-nya sesuai.
 
 Sekretaris menghubungkan dokumen dengan kegiatan atau program kerja.
 
@@ -1111,13 +1119,17 @@ Program kerja dapat dikelola dan dikaitkan dengan tugas.
 
 Tugas mendukung empat status yang telah ditetapkan.
 
+Tugas tidak dapat menjadi Selesai tanpa verifikasi Sekretaris; penolakan verifikasi wajib beralasan, mengembalikan tugas ke Sedang Dikerjakan, memungkinkan perbaikan/pengajuan ulang, dan tercatat riwayatnya di audit log.
+
 Progres otomatis dapat dihitung berdasarkan penyelesaian tugas.
 
 Penyesuaian progres manual wajib memiliki alasan dan riwayat.
 
 Jadwal kegiatan dapat dikelola dan ditampilkan secara terstruktur.
 
-Dokumen LPJ PDF atau Word dapat diunggah dan diarsipkan.
+Dokumen LPJ PDF atau DOCX dapat diunggah dan diarsipkan.
+
+Format di luar PDF/DOCX (termasuk `.doc`), ketidaksesuaian ekstensi-MIME, file rusak/palsu, atau ukuran di atas 10 MB ditolak tanpa menyimpan data/file.
 
 Hasil ekstraksi LPJ dapat ditinjau, dikoreksi, dan dikonfirmasi.
 

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Internal;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Report\GenerateReportRequest;
+use App\Http\Requests\Report\ReportFilterRequest;
 use App\Http\Requests\Report\UpdateReportRequest;
 use App\Models\Report;
 use App\Services\ReportService;
@@ -17,17 +18,11 @@ class ReportController extends Controller
     {
     }
 
-    public function index(Request $request): JsonResponse
+    public function index(ReportFilterRequest $request): JsonResponse
     {
         $this->authorize('viewAny', Report::class);
 
-        $filters = $request->validate([
-            'report_type' => ['nullable', 'string', 'max:50'],
-            'date_from' => ['nullable', 'date_format:Y-m-d', 'before_or_equal:date_to'],
-            'date_to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:date_from'],
-            'search' => ['nullable', 'string', 'max:100'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
-        ]);
+        $filters = $request->validated();
 
         return response()->json($this->reportService->list([
             'report_type' => $filters['report_type'] ?? null,
