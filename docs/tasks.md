@@ -2,7 +2,8 @@
 
 **ORBIT — Organization Management & Monitoring System**  
 **Versi:** 1.0 (Final)  
-**Status:** Ready for Implementation  
+**Status:** In Progress (backend implemented; MySQL 8.0+ validation pending)
+
 **Acuan:** `AGENTS.md`, `docs/requirement.md`, `docs/architecture.md`, `docs/database.md`, `docs/design.md`, `docs/rules.md`
 
 ---
@@ -185,7 +186,7 @@
 | M-04 | Imutabilitas LPJ `verified` & versi harus ditegakkan aplikasi + database | **Done/terverifikasi (SQLite; trigger MySQL pending)** — model, service, dan trigger `000007` teruji pada SQLite. |
 | M-05 | Trigger audit/LPJ harus pulih dari pembuatan parsial | **Done/terverifikasi (SQLite; trigger MySQL pending)** — migration `000006`/`000007` membersihkan trigger parsial sebelum/sesudah kegagalan, memverifikasi keberadaan semua trigger, dan memberi error actionable; diuji untuk audit log (`000006`) dan LPJ (`000007`). |
 | M-06 | Backfill LPJ versions & profil harus tervalidasi, idempoten, dapat dilanjutkan | **Done/terverifikasi (SQLite; DDL/backfill MySQL pending)** — backfill per baris, validasi jumlah/kelengkapan, tanpa `INSERT IGNORE`; diuji idempoten/resume/kegagalan pada SQLite. |
-| M-07 | Aturan akun admin (peran, self, last secretary, audit) | **Done/terverifikasi** — tercakup `AdminAccountManagementTest` yang lulus. |
+| M-07 | Aturan akun admin (peran, self, last secretary, audit) | **Done/terverifikasi (SQLite; lock/race MySQL pending)** - `AdminAccountManagementTest` 17 test lulus; guard deaktivasi Sekretaris aktif terakhir ditambahkan di `AdminService` dan diuji. Lihat "Tindak Lanjut C-01 / M-07" di bawah. |
 | L-01 | `work_programs.division_id` nullable untuk data legacy | **Done/terverifikasi (SQLite)** — data legacy tetap terbaca dengan `division: null` tanpa divisi rekaan; API create tetap wajib `division_id`; prosedur backfill manual didokumentasikan di `docs/deployment.md` dan `docs/database.md`. |
 | L-02 | Cleanup file baru saat upload gagal/transaksi gagal | **Done/terverifikasi (SQLite)** — `PrivateFile` memverifikasi penulisan dan membersihkan file baru; `MediaService`/`FinanceService`/`LpjService` membersihkan file baru saat kegagalan; `ReportService` membersihkan arsip bila DB gagal; penghapusan file lama memakai containment kanonik `PrivateFile::delete()`. |
 | L-03 | Batasan append-only audit log | **Done/terverifikasi (SQLite; trigger MySQL pending)** — didokumentasikan: `UPDATE`/`DELETE` ditolak trigger, `INSERT` tetap diizinkan, `TRUNCATE` tidak dicegat, DBA berhak istimewa di luar kontrol aplikasi. |
@@ -226,6 +227,15 @@
 - **Hasil pengujian Phase 3 (SQLite in-memory):** suite penuh `php artisan test --compact` → **205 passed, 1 skipped, 2052 assertions, 0 failed**, exit code `0`, durasi `15.08s` (skip adalah `MySqlSmokeTest` opt-in yang tidak dijalankan pada database pengguna). Laporan lengkap: `docs/remediation-phase-3-report.md`.
 - **Dokumentasi:** `docs/requirement.md` (FR-25/FR-26/FR-26A, FR-35, FR-43, BR-08/BR-12, use case 8.4/8.5, kriteria penerimaan; status Draft tidak diubah), `docs/architecture.md`, `docs/api.md`, `docs/rules.md`, `docs/database.md`, `docs/tasks.md`, dan `README.md` disinkronkan.
 - **Tetap blocked:** validasi MySQL 8.0+ (migration, enum, trigger `SIGNAL`, lock/unique InnoDB, rollback/backfill, smoke test target) tetap **BLOCKED**; `M12-03` tetap In Progress dan ORBIT belum siap production. Tidak ada migration yang dijalankan.
+
+### Tindak Lanjut C-01 / M-07 (22 Desember 2026)
+
+- **Temuan:** `AdminService::deactivate()` belum melindungi Sekretaris aktif terakhir; Ketua dapat menonaktifkan satu-satunya Sekretaris, sementara pembuatan/aktivasi akun hanya dapat dilakukan Sekretaris aktif. Kondisi ini berisiko membuat tidak ada aktor aplikasi yang dapat memulihkan pengelolaan akun.
+- **Perbaikan:** `AdminService::deactivate()` sekarang memanggil guard service-layer di dalam `DB::transaction()`. Guard mengunci baris role Sekretaris bersama, menghitung Sekretaris aktif lain dengan `lockForUpdate()`, dan menolak deaktivasi bila tidak ada Sekretaris aktif lain. Guard yang sama digunakan pada perubahan peran agar invariant konsisten. Pesan penolakan: `Sekretaris aktif terakhir tidak dapat dinonaktifkan. Tambahkan atau aktifkan Sekretaris lain terlebih dahulu.`
+- **Authorization:** `AdminPolicy` dan route tidak diubah. Ketua tetap dapat menonaktifkan Sekretaris jika masih ada Sekretaris aktif lain; Sekretaris tetap dapat menonaktifkan admin lain selain dirinya; aktivasi tetap khusus Sekretaris.
+- **Test:** `AdminAccountManagementTest` diperluas menjadi **17 test / 151 assertions** untuk mencakup penolakan Sekretaris terakhir, keberhasilan saat ada Sekretaris lain, deaktivasi non-Sekretaris, Sekretaris nonaktif tidak dihitung, rangkaian permintaan deaktivasi tidak menghabiskan seluruh Sekretaris, dan otorisasi aktivasi. Suite penuh: **211 passed, 1 skipped, 2076 assertions, 0 failed**, exit code `0`, durasi `47.33s` (SQLite in-memory).
+- **Batasan:** SQLite tidak menjalankan lock InnoDB secara nyata. Mekanisme role-row lock + `lockForUpdate()` untuk dua permintaan deaktivasi benar-benar bersamaan tetap harus divalidasi pada MySQL 8.0+ staging; status MySQL tetap **BLOCKED** dan `M12-03` tetap In Progress.
+- **Dokumentasi:** `docs/final-audit-report.md` dan `docs/final-consolidation-report.md` disinkronkan. `docs/requirement.md` tetap Draft dan tidak diubah. Laporan lengkap: `docs/orbit-remediation-followup-report.md`.
 
 ---
 

@@ -200,6 +200,14 @@ class AdminAccountManagementTest extends TestCase
             'is_active' => true,
         ]);
 
+        $otherSecretary = Admin::create([
+            'role_id' => $this->sekretaris->role_id,
+            'name' => 'Sekretaris Cadangan',
+            'email' => 'sekretaris-cadangan@orbit.test',
+            'password' => Hash::make('password123'),
+            'is_active' => true,
+        ]);
+
         $this->actingAs($this->ketua);
 
         $this->getJson('/internal/admins')->assertOk();
@@ -222,6 +230,7 @@ class AdminAccountManagementTest extends TestCase
             ->assertJsonPath('data.is_active', false);
 
         $this->assertDatabaseHas('admins', ['id' => $this->sekretaris->id, 'is_active' => false]);
+        $this->assertDatabaseHas('admins', ['id' => $otherSecretary->id, 'is_active' => true]);
         $this->assertDatabaseHas('audit_logs', [
             'admin_id' => $this->ketua->id,
             'action' => 'deactivate',
@@ -405,5 +414,143 @@ class AdminAccountManagementTest extends TestCase
             ->firstOrFail();
         $this->assertFalse($activateAudit->old_values['is_active']);
         $this->assertTrue($activateAudit->new_values['is_active']);
+    }
+
+    public function test_ketua_cannot_deactivate_last_active_secretary(): void
+    {
+        $this->actingAs($this->ketua);
+
+        $this->postJson("/internal/admins/{$this->sekretaris->id}/deactivate")
+            ->assertStatus(422)
+            ->assertJsonPath(
+                'message',
+                'Sekretaris aktif terakhir tidak dapat dinonaktifkan. Tambahkan atau aktifkan Sekretaris lain terlebih dahulu.'
+            );
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $this->sekretaris->id,
+            'is_active' => true,
+        ]);
+        $this->assertDatabaseMissing('audit_logs', [
+            'action' => 'deactivate',
+            'module' => 'admins',
+            'target_id' => $this->sekretaris->id,
+        ]);
+    }
+
+    public function test_ketua_can_deactivate_secretary_when_another_active_secretary_exists(): void
+    {
+        $otherSecretary = $this->createAdmin('sekretaris', 'Sekretaris Cadangan Dua', 'sekretaris-cadangan-dua@orbit.test');
+
+        $this->actingAs($this->ketua);
+        $this->postJson("/internal/admins/{$this->sekretaris->id}/deactivate")
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false);
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $this->sekretaris->id,
+            'is_active' => false,
+        ]);
+        $this->assertDatabaseHas('admins', [
+            'id' => $otherSecretary->id,
+            'is_active' => true,
+        ]);
+    }
+
+    public function test_deactivating_non_secretary_account_remains_allowed(): void
+    {
+        $otherKetua = $this->createAdmin('ketua', 'Ketua Nonaktif', 'ketua-nonaktif@orbit.test');
+
+        $this->actingAs($this->sekretaris);
+        $this->postJson("/internal/admins/{$otherKetua->id}/deactivate")
+            ->assertOk()
+            ->assertJsonPath('data.is_active', false);
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $otherKetua->id,
+            'is_active' => false,
+        ]);
+    }
+
+    public function test_inactive_secretary_is_not_counted_as_active_for_last_secretary_guard(): void
+    {
+        $inactiveSecretary = $this->createAdmin(
+            'sekretaris',
+            'Sekretaris Nonaktif Guard',
+            'sekretaris-nonaktif-guard@orbit.test',
+            false
+        );
+
+        $this->actingAs($this->ketua);
+        $this->postJson("/internal/admins/{$this->sekretaris->id}/deactivate")
+            ->assertStatus(422);
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $this->sekretaris->id,
+            'is_active' => true,
+        ]);
+        $this->assertDatabaseHas('admins', [
+            'id' => $inactiveSecretary->id,
+            'is_active' => false,
+        ]);
+    }
+
+    public function test_deactivation_requests_cannot_remove_all_active_secretaries(): void
+    {
+        // SQLite cannot execute a true InnoDB concurrent race. This verifies the
+        // invariant across successive requests; the role-row lock is the MySQL
+        // concurrency guard and remains subject to staging validation.
+        $otherSecretary = $this->createAdmin('sekretaris', 'Sekretaris Kedua', 'sekretaris-kedua@orbit.test');
+
+        $this->actingAs($this->ketua);
+        $this->postJson("/internal/admins/{$otherSecretary->id}/deactivate")->assertOk();
+        $this->postJson("/internal/admins/{$this->sekretaris->id}/deactivate")->assertStatus(422);
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $this->sekretaris->id,
+            'is_active' => true,
+        ]);
+        $this->assertDatabaseHas('admins', [
+            'id' => $otherSecretary->id,
+            'is_active' => false,
+        ]);
+        $this->assertSame(
+            1,
+            Admin::where('role_id', $this->sekretaris->role_id)->where('is_active', true)->count()
+        );
+    }
+
+    public function test_secretary_activation_respects_authorization(): void
+    {
+        $inactiveSecretary = $this->createAdmin(
+            'sekretaris',
+            'Sekretaris Untuk Diaktifkan',
+            'sekretaris-aktifkan@orbit.test',
+            false
+        );
+
+        $this->actingAs($this->ketua);
+        $this->postJson("/internal/admins/{$inactiveSecretary->id}/activate")->assertForbidden();
+
+        $this->actingAs($this->sekretaris);
+        $this->postJson("/internal/admins/{$inactiveSecretary->id}/activate")
+            ->assertOk()
+            ->assertJsonPath('data.is_active', true);
+
+        $this->assertDatabaseHas('admins', [
+            'id' => $inactiveSecretary->id,
+            'is_active' => true,
+        ]);
+    }
+
+    private function createAdmin(string $role, string $name, string $email, bool $isActive = true): Admin
+    {
+        return Admin::create([
+            'role_id' => Role::where('name', $role)->firstOrFail()->id,
+            'name' => $name,
+            'email' => $email,
+            'password' => Hash::make('password123'),
+            'is_active' => $isActive,
+        ]);
     }
 }

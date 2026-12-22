@@ -245,7 +245,7 @@ Exit code: 0
 | M-04 | **PARTIALLY VERIFIED** | `LpjStateMachineTest.php:425`, `MigrationSafetyTest.php:352` (SQLite triggers only; MySQL `SIGNAL` execution pending) |
 | M-05 | **PARTIALLY VERIFIED** | `MigrationSafetyTest.php:291` for `000006`; no dedicated partial-recovery test for `000007`; MySQL trigger privileges untested |
 | M-06 | **VERIFIED** (MySQL execution caveat) | `MigrationSafetyTest.php:163,203,231,267`, `OrganizationProfileTest.php:327` |
-| M-07 | **VERIFIED** | `AdminAccountManagementTest.php` (11 tests) |
+| M-07 | **VERIFIED** (SQLite; MySQL concurrency pending) | `AdminAccountManagementTest.php` (17 tests; deactivation guard added 22 Dec 2026) |
 | L-01 | **VERIFIED** | `WorkProgramFr19Test.php:44,71,121` |
 | L-02 | **VERIFIED** | `StorageFailureHandlingTest.php:55,77,110,137,162,183` |
 | L-03 | **VERIFIED** | `AuditLogImmutabilityTest.php:36,84`, `AuditLogPublicContentTest.php:165,188` |
@@ -312,9 +312,9 @@ Exit code: 0
 
 - **Initial issue:** admin management lacked consistent constraints for roles, self-deactivation/self-role changes, last active Sekretaris, and password-safe audit output.
 - **Implementation location:** `app/Services/AdminService.php:69-174`, `app/Policies/AdminPolicy.php:19-49`.
-- **Evidence:** locked updates/deactivations, role/self checks, last-active-secretary protection, policy enforcement, and audit payload redaction (password changes recorded without exposing plaintext password).
-- **Proving tests:** 11 tests in `tests/Feature/AdminAccountManagementTest.php` (lines 44-370), including guest access, role permissions, validation, self/last-secretary constraints, and audit behavior.
-- **Status:** **VERIFIED**.
+- **Evidence:** locked updates/deactivations, role/self checks, last-active-secretary protection for both role changes and deactivation, policy enforcement, and audit payload redaction (password changes recorded without exposing plaintext password). The 22 December 2026 follow-up added the missing deactivation guard: `AdminService::deactivate()` locks the shared Secretary role row, counts other active Secretaries under `lockForUpdate()`, and rejects deactivation when none remain.
+- **Proving tests:** 17 tests in `tests/Feature/AdminAccountManagementTest.php`, including guest access, role permissions, validation, self/last-secretary constraints, last-active-Secretary deactivation rejection, successful deactivation when another Secretary remains, non-Secretary deactivation, inactive-Secretary exclusion, sequential deactivation invariant, activation authorization, and audit behavior.
+- **Status:** **VERIFIED** (SQLite application behavior; MySQL InnoDB concurrency validation remains under `M12-03`).
 
 #### L-01 — Legacy `work_programs.division_id`
 
@@ -402,4 +402,14 @@ Exit code: 0
 
 ---
 
-**Audit completion note:** This report is the sole file added by the audit. No application code, existing documentation, migrations, database state, `.env`, dependencies, or tests were modified.
+**Audit completion note:** This report was originally the sole file added by the audit. No application code, existing documentation, migrations, database state, `.env`, dependencies, or tests were modified by that original audit.
+
+---
+
+## Follow-Up Addendum (22 December 2026)
+
+- The original audit's `M-07` claim that removal of the last active Secretary was protected was inaccurate for deactivation: `AdminService::deactivate()` lacked the guard. This was confirmed in the final consolidation (`C-01`).
+- The follow-up added `AdminService::assertAnotherActiveSecretaryExists()` and invoked it from `deactivate()` and `update()` inside the existing transaction/locking pattern. `AdminPolicy` and route authorization were unchanged.
+- `tests/Feature/AdminAccountManagementTest.php` was extended from 11 to 17 tests (151 assertions) covering last-active-Secretary deactivation rejection, successful Ketua deactivation when another active Secretary remains, non-Secretary deactivation, inactive-Secretary exclusion, sequential deactivation invariant, and activation authorization.
+- The `M-07` matrix row and detail above were updated to **VERIFIED** on SQLite with the MySQL InnoDB concurrency caveat retained under `M12-03`. Full suite result: **211 passed, 1 skipped, 2076 assertions, 0 failed**, exit code `0`, duration `47.33s` on SQLite in-memory.
+- MySQL 8.0+ validation remains **BLOCKED**; `docs/requirement.md` remains **Draft** and unmodified. Full details are in `docs/orbit-remediation-followup-report.md`.

@@ -89,18 +89,10 @@ class AdminService
                         throw new RuntimeException('Anda tidak dapat mengubah peran akun sendiri.');
                     }
 
-                    if ($locked->is_active && $locked->isSekretaris()) {
-                        $otherActiveSecretaries = Admin::query()
-                            ->where('role_id', $locked->role_id)
-                            ->where('id', '!=', $locked->id)
-                            ->where('is_active', true)
-                            ->lockForUpdate()
-                            ->count();
-
-                        if ($otherActiveSecretaries === 0) {
-                            throw new RuntimeException('Perubahan peran ditolak karena sistem harus memiliki minimal satu Sekretaris aktif.');
-                        }
-                    }
+                    $this->assertAnotherActiveSecretaryExists(
+                        $locked,
+                        'Perubahan peran ditolak karena sistem harus memiliki minimal satu Sekretaris aktif.'
+                    );
                 }
 
                 $payload['role_id'] = $newRole->id;
@@ -140,7 +132,13 @@ class AdminService
                 throw new RuntimeException('Akun admin sudah nonaktif.');
             }
 
-            $old = $this->auditPayload($locked->load('role'));
+            $locked->load('role');
+            $this->assertAnotherActiveSecretaryExists(
+                $locked,
+                'Sekretaris aktif terakhir tidak dapat dinonaktifkan. Tambahkan atau aktifkan Sekretaris lain terlebih dahulu.'
+            );
+
+            $old = $this->auditPayload($locked);
             $locked->update(['is_active' => false]);
             $new = $this->auditPayload($locked->fresh('role'));
 
@@ -171,6 +169,31 @@ class AdminService
 
             return $locked->fresh('role:id,name,display_name');
         });
+    }
+
+    /**
+     * Serialize changes that can remove Secretary capacity and reject the last active Secretary.
+     * The shared role row lock keeps concurrent deactivations/role changes from both observing
+     * another active Secretary and then committing a zero-Secretary state on InnoDB.
+     */
+    private function assertAnotherActiveSecretaryExists(Admin $target, string $message): void
+    {
+        if (! $target->is_active || ! $target->isSekretaris()) {
+            return;
+        }
+
+        Role::query()->whereKey($target->role_id)->lockForUpdate()->firstOrFail();
+
+        $otherActiveSecretaries = Admin::query()
+            ->where('role_id', $target->role_id)
+            ->where('id', '!=', $target->id)
+            ->where('is_active', true)
+            ->lockForUpdate()
+            ->pluck('id');
+
+        if ($otherActiveSecretaries->isEmpty()) {
+            throw new RuntimeException($message);
+        }
     }
 
     private function resolveRole(string $roleName): Role
