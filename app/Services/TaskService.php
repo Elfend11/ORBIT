@@ -90,7 +90,7 @@ class TaskService
             $this->auditLogService->record($admin, 'verify', 'tasks', $fresh->id, $old, $fresh->fresh()->toArray());
 
             return $fresh->fresh()->load(['members:id,full_name', 'verifier:id,name']);
-        });
+        }, 3);
     }
 
     public function reject(Task $task, string $reason, Admin $admin): Task
@@ -121,7 +121,7 @@ class TaskService
             $this->auditLogService->record($admin, 'reject', 'tasks', $fresh->id, $old, $new);
 
             return $fresh->fresh()->load(['members:id,full_name', 'verifier:id,name']);
-        });
+        }, 3);
     }
 
     public function delete(Task $task, Admin $admin): void

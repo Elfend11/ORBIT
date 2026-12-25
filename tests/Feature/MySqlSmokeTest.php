@@ -32,14 +32,24 @@ class MySqlSmokeTest extends TestCase
         parent::setUp();
 
         if (getenv('ORBIT_MYSQL_SMOKE') !== '1') {
-            $this->markTestSkipped('Set ORBIT_MYSQL_SMOKE=1 to run against the existing MySQL development database.');
+            $this->markTestSkipped('Set explicit opt-in variables to run the MySQL smoke test.');
         }
 
         $this->assertSame('mysql', config('database.default'), 'The smoke test requires the mysql connection.');
-        $this->assertSame('orbit', config('database.connections.mysql.database'), 'The configured database must be orbit.');
+        $allowedDatabase = getenv('ORBIT_MYSQL_SMOKE_DATABASE');
+        $allowedPort = getenv('ORBIT_MYSQL_SMOKE_PORT');
+        $allowedHost = getenv('ORBIT_MYSQL_SMOKE_HOST') ?: '127.0.0.1';
+
+        $this->assertNotFalse($allowedDatabase, 'ORBIT_MYSQL_SMOKE_DATABASE must be set explicitly.');
+        $this->assertNotFalse($allowedPort, 'ORBIT_MYSQL_SMOKE_PORT must be set explicitly.');
+        $this->assertSame($allowedHost, config('database.connections.mysql.host'));
+        $this->assertSame((int) $allowedPort, (int) config('database.connections.mysql.port'));
+        $this->assertSame($allowedDatabase, config('database.connections.mysql.database'));
+        $this->assertNotSame('orbit_mariadb_test', $allowedDatabase);
+        $this->assertNotSame(3307, (int) $allowedPort);
 
         $connection = DB::selectOne('SELECT DATABASE() AS database_name, VERSION() AS server_version');
-        $this->assertSame('orbit', $connection->database_name, 'Connected schema must be orbit.');
+        $this->assertSame($allowedDatabase, $connection->database_name, 'Connected schema must match the explicit smoke-test target.');
 
         $nonInnoDbTables = DB::select(
             "SELECT TABLE_NAME FROM information_schema.TABLES

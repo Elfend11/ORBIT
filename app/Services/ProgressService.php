@@ -15,20 +15,21 @@ class ProgressService
 
     public function recalculate(WorkProgram $workProgram): WorkProgram
     {
-        $total = $workProgram->tasks()->count();
-        $completed = $workProgram->tasks()->where('status', 'Selesai')->count();
+        return DB::transaction(function () use ($workProgram) {
+            $locked = WorkProgram::query()->whereKey($workProgram->id)->lockForUpdate()->firstOrFail();
+            $total = $locked->tasks()->count();
+            $completed = $locked->tasks()->where('status', 'Selesai')->count();
+            $autoProgress = $total > 0 ? round(($completed / $total) * 100, 2) : 0.0;
+            $hasManualAdjustment = $locked->progressAdjustments()->exists();
 
-        $autoProgress = $total > 0 ? round(($completed / $total) * 100, 2) : 0.0;
+            $locked->auto_progress = $autoProgress;
+            if (! $hasManualAdjustment) {
+                $locked->final_progress = $autoProgress;
+            }
+            $locked->save();
 
-        $hasManualAdjustment = $workProgram->progressAdjustments()->exists();
-
-        $workProgram->auto_progress = $autoProgress;
-        if (! $hasManualAdjustment) {
-            $workProgram->final_progress = $autoProgress;
-        }
-        $workProgram->save();
-
-        return $workProgram;
+            return $locked;
+        }, 3);
     }
 
     public function adjustManually(
@@ -38,18 +39,19 @@ class ProgressService
         Admin $admin
     ): ProgressAdjustment {
         return DB::transaction(function () use ($workProgram, $adjustedValue, $reason, $admin) {
-            $oldFinal = $workProgram->final_progress;
+            $locked = WorkProgram::query()->whereKey($workProgram->id)->lockForUpdate()->firstOrFail();
+            $oldFinal = $locked->final_progress;
 
             $adjustment = ProgressAdjustment::create([
-                'work_program_id' => $workProgram->id,
-                'auto_progress_value' => $workProgram->auto_progress,
+                'work_program_id' => $locked->id,
+                'auto_progress_value' => $locked->auto_progress,
                 'adjusted_progress_value' => $adjustedValue,
                 'reason' => $reason,
                 'adjusted_by' => $admin->id,
             ]);
 
-            $workProgram->final_progress = $adjustedValue;
-            $workProgram->save();
+            $locked->final_progress = $adjustedValue;
+            $locked->save();
 
             $this->auditLogService->record(
                 $admin,
@@ -61,6 +63,6 @@ class ProgressService
             );
 
             return $adjustment;
-        });
+        }, 3);
     }
 }

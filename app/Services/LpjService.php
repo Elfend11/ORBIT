@@ -73,7 +73,7 @@ class LpjService
                 );
 
                 return $document;
-            });
+            }, 3);
         } catch (\Throwable $e) {
             PrivateFile::delete($path, 'lpj');
             throw $e;
@@ -133,7 +133,7 @@ class LpjService
                 );
 
                 return $document->fresh(['extraction.committeeMembers', 'extraction.financialItems'])->extraction;
-            });
+            }, 3);
         } catch (\Throwable $e) {
             report($e);
 
@@ -171,7 +171,7 @@ class LpjService
                     $old,
                     $this->documentSnapshot($locked->fresh(['extraction']))
                 );
-            });
+            }, 3);
 
             throw $e;
         }
@@ -180,22 +180,23 @@ class LpjService
     public function updateExtraction(LpjDocument $document, array $data, Admin $admin): LpjExtraction
     {
         return DB::transaction(function () use ($document, $data, $admin) {
-            $document->loadMissing('extraction');
-            $extraction = $document->extraction;
+            $locked = LpjDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            $locked->loadMissing('extraction');
+            $extraction = $locked->extraction;
 
             if (! $extraction) {
                 throw new RuntimeException('Dokumen belum diekstraksi.');
             }
 
-            if ($document->verification_status === 'verified') {
+            if ($locked->verification_status === 'verified') {
                 throw new RuntimeException('Dokumen yang sudah terverifikasi tidak dapat dikoreksi.');
             }
 
-            if (! in_array($document->verification_status, ['extracted', 'reviewed'], true)) {
+            if (! in_array($locked->verification_status, ['extracted', 'reviewed'], true)) {
                 throw new RuntimeException('Dokumen harus melalui ekstraksi sebelum direview.');
             }
 
-            $old = $this->documentSnapshot($document->fresh(['extraction.committeeMembers', 'extraction.financialItems']));
+            $old = $this->documentSnapshot($locked->fresh(['extraction.committeeMembers', 'extraction.financialItems']));
 
             $extraction->fill(collect($data)->only([
                 'activity_title',
@@ -222,7 +223,7 @@ class LpjService
                 $this->syncFinancialItems($extraction, $data['financial_items'] ?? []);
             }
 
-            $document->update([
+            $locked->update([
                 'verification_status' => 'reviewed',
                 'reviewed_at' => now(),
                 'reviewed_by' => $admin->id,
@@ -232,66 +233,68 @@ class LpjService
                 $admin,
                 'review_extraction',
                 'lpj_documents',
-                $document->id,
+                $locked->id,
                 $old,
-                $this->documentSnapshot($document->fresh(['extraction.committeeMembers', 'extraction.financialItems']))
+                $this->documentSnapshot($locked->fresh(['extraction.committeeMembers', 'extraction.financialItems']))
             );
 
-            return $document->fresh(['extraction.committeeMembers', 'extraction.financialItems'])->extraction;
-        });
+            return $locked->fresh(['extraction.committeeMembers', 'extraction.financialItems'])->extraction;
+        }, 3);
     }
 
     public function verify(LpjDocument $document, Admin $admin): LpjDocument
     {
         return DB::transaction(function () use ($document, $admin) {
-            $document->loadMissing('extraction');
-            if (! $document->extraction) {
+            $locked = LpjDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            $locked->loadMissing('extraction');
+            if (! $locked->extraction) {
                 throw new RuntimeException('Dokumen belum diekstraksi sehingga tidak dapat diverifikasi.');
             }
 
-            if ($document->verification_status === 'verified') {
+            if ($locked->verification_status === 'verified') {
                 throw new RuntimeException('Dokumen sudah terverifikasi.');
             }
 
-            if ($document->verification_status !== 'reviewed') {
+            if ($locked->verification_status !== 'reviewed') {
                 throw new RuntimeException('Dokumen harus direview terlebih dahulu sebelum diverifikasi.');
             }
 
-            $old = $this->documentSnapshot($document->fresh(['extraction']));
+            $old = $this->documentSnapshot($locked->fresh(['extraction']));
 
-            $document->extraction->update([
+            $locked->extraction->update([
                 'verified_by' => $admin->id,
                 'verified_at' => now(),
             ]);
-            $document->update(['verification_status' => 'verified']);
+            $locked->update(['verification_status' => 'verified']);
 
             $this->auditLogService->record(
                 $admin,
                 'verify_extraction',
                 'lpj_documents',
-                $document->id,
+                $locked->id,
                 $old,
-                $this->documentSnapshot($document->fresh(['extraction']))
+                $this->documentSnapshot($locked->fresh(['extraction']))
             );
 
-            return $document->fresh(['extraction.committeeMembers', 'extraction.financialItems', 'uploader:id,name', 'extraction.verifier:id,name']);
-        });
+            return $locked->fresh(['extraction.committeeMembers', 'extraction.financialItems', 'uploader:id,name', 'extraction.verifier:id,name']);
+        }, 3);
     }
 
     public function reject(LpjDocument $document, string $reason, Admin $admin): LpjDocument
     {
         return DB::transaction(function () use ($document, $reason, $admin) {
-            if ($document->verification_status === 'verified') {
+            $locked = LpjDocument::query()->whereKey($document->id)->lockForUpdate()->firstOrFail();
+            if ($locked->verification_status === 'verified') {
                 throw new RuntimeException('Dokumen yang sudah terverifikasi tidak dapat ditolak.');
             }
 
-            if ($document->verification_status === 'rejected') {
+            if ($locked->verification_status === 'rejected') {
                 throw new RuntimeException('Dokumen sudah dalam status ditolak.');
             }
 
-            $old = $this->documentSnapshot($document->fresh(['extraction']));
+            $old = $this->documentSnapshot($locked->fresh(['extraction']));
 
-            $document->update([
+            $locked->update([
                 'verification_status' => 'rejected',
                 'rejection_reason' => $reason,
                 'rejected_at' => now(),
@@ -302,13 +305,13 @@ class LpjService
                 $admin,
                 'reject',
                 'lpj_documents',
-                $document->id,
+                $locked->id,
                 $old,
-                $this->documentSnapshot($document->fresh(['extraction']))
+                $this->documentSnapshot($locked->fresh(['extraction']))
             );
 
-            return $document->fresh(['uploader:id,name', 'rejector:id,name']);
-        });
+            return $locked->fresh(['uploader:id,name', 'rejector:id,name']);
+        }, 3);
     }
 
     public function reupload(LpjDocument $document, UploadedFile $file, Admin $admin): LpjDocument
